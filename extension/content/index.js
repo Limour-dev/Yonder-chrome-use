@@ -1,6 +1,6 @@
 (() => {
   if (typeof globalThis.ycu === 'function') return;
-  const { normalize, visible, text, describe, extract, diff } = globalThis.ycuSemantic;
+  const { normalize, visible, text, describe, extract, readChunk, diff } = globalThis.ycuSemantic;
   let refs = new Map();
   let baseline;
   // A restored history entry can have the very same Element objects.
@@ -8,6 +8,7 @@
     addEventListener(event, () => {
       refs.clear();
       baseline = undefined;
+      clearReading();
     }, true);
   }
 
@@ -33,7 +34,7 @@
       next.set(ref, { node, parent: node.parentElement, scope, label: contexts.get(scope), key: identity(node, info) });
       return ref;
     }
-    const result = extract(document.body, register, interactive);
+    const result = extract(document.body, { register, interactive });
     const comparable = !interactive && !result.truncated;
     const patch = incremental && comparable && baseline?.url === location.href
       ? diff(baseline.markdown, result.markdown) : null;
@@ -52,6 +53,45 @@
     if (incremental) {
       data.reset = patch === null;
       data.markdown = patch ?? result.markdown;
+    }
+    return { data };
+  }
+
+  // Freeze one bounded reading per document. Keep the last continuation
+  // replayable so a lost reply cannot silently skip a page.
+  const idleMs = 5 * 60_000;
+  let reading;
+  function clearReading() {
+    clearTimeout(reading?.timer);
+    reading = undefined;
+  }
+  // pushState/replaceState can change the history entry without popstate.
+  globalThis.navigation?.addEventListener('currententrychange', clearReading);
+
+  function read({ limit, cursor }, deadline) {
+    let state;
+    if (cursor) {
+      if (reading && (reading.url !== location.href || Date.now() >= reading.expires)) clearReading();
+      if (reading?.previous === cursor) return { data: reading.last };
+      if (reading?.next !== cursor) return { error: 'STALE_CURSOR' };
+      state = reading;
+    } else {
+      const main = [...document.querySelectorAll('main,[role=main]')].find(visible);
+      const result = extract(main ?? document.body, { paged: !!limit });
+      if (!limit) return { data: result };
+      if (Date.now() >= deadline) return { error: 'TIMEOUT' };
+      state = { ...result, url: location.href, limit, offset: 0 };
+    }
+    const markdown = readChunk(state.markdown, state.offset, state.limit);
+    const offset = state.offset + markdown.length;
+    const more = offset < state.markdown.length;
+    const nextCursor = more ? 'c' + Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      byte => byte.toString(16).padStart(2, '0')).join('') : null;
+    const data = { markdown, truncated: more || state.truncated, nextCursor };
+    clearReading();
+    if (more || cursor) {
+      reading = { ...state, offset, previous: cursor, next: nextCursor, last: data,
+        expires: Date.now() + idleMs, timer: setTimeout(clearReading, idleMs) };
     }
     return { data };
   }
@@ -93,7 +133,7 @@
 
   globalThis.ycu = (action, params, url, deadline) => {
     if (Date.now() >= deadline) return { error: 'TIMEOUT' };
-    if (location.href !== url) return { error: 'STALE_REF' };
+    if (location.href !== url) return { error: params.cursor ? 'STALE_CURSOR' : 'STALE_REF' };
     switch (action) {
       case 'snapshot': return snapshot(params.interactive, deadline);
       case 'diff': return snapshot(false, deadline, true);
@@ -108,10 +148,7 @@
         history.back();
         return { data: { requested: 'back' } };
       }
-      case 'read': {
-        const main = [...document.querySelectorAll('main,[role=main]')].find(visible);
-        return { data: extract(main ?? document.body) };
-      }
+      case 'read': return read(params, deadline);
       case 'wait': {
         const body = document.body;
         const content = body && normalize(text(body));

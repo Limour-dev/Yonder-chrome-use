@@ -16,6 +16,7 @@ const messages = {
   ACTIVE_TAB: '不关闭所在窗口的活动标签页。',
   RESTRICTED_PAGE: '无法访问目标页面。',
   STALE_REF: '页面或元素已变化，请重新获取快照。',
+  STALE_CURSOR: '续读位置已失效，请核对标签页后用 read --limit 重新读取。',
   NO_BACK_ENTRY: '没有可确认的同源上一页。',
   UNSUPPORTED_ACTION: '目标元素不支持此操作。',
   VALUE_MISMATCH: '输入后回读不匹配。',
@@ -58,6 +59,7 @@ function validUrl(raw) {
 
 const tabId = id => Number.isInteger(id) && id >= 0 && id <= 2147483647;
 const ref = value => typeof value === 'string' && /^@s[a-z0-9]{1,64}:e[1-9]\d{0,8}$/.test(value);
+const cursor = value => typeof value === 'string' && /^c[0-9a-f]{32}$/.test(value);
 
 export function validRequest(req) {
   const page = !['status', 'tabs', 'open'].includes(req?.action);
@@ -66,7 +68,9 @@ export function validRequest(req) {
     || !Number.isInteger(req.timeoutMs) || req.timeoutMs <= 0 || req.timeoutMs > 60000) return false;
   const p = req.params;
   switch (req.action) {
-    case 'status': case 'tabs': case 'read': case 'diff':
+    case 'read': return fields(p) || (fields(p, 'limit') && Number.isInteger(p.limit) && p.limit >= 2 && p.limit <= 120000)
+      || (fields(p, 'cursor') && cursor(p.cursor));
+    case 'status': case 'tabs': case 'diff':
     case 'back': case 'reload': case 'close': return fields(p);
     case 'scroll': return fields(p, 'direction') && ['up', 'down'].includes(p.direction);
     case 'open': return fields(p, 'url') && validUrl(p.url);
@@ -109,8 +113,16 @@ export function validResponse(res, req) {
       && (req.action !== 'diff' || typeof data.reset === 'boolean')
       && typeof data.snapshotId === 'string' && /^s[a-z0-9]{1,64}$/.test(data.snapshotId)
       && typeof data.markdown === 'string' && typeof data.truncated === 'boolean';
-    case 'read': return fields(data, 'tab', 'markdown', 'truncated')
-      && typeof data.markdown === 'string' && typeof data.truncated === 'boolean';
+    case 'read': {
+      const { limit, cursor: previous } = req.params;
+      const paged = limit !== undefined || previous !== undefined;
+      if (!fields(data, 'tab', 'markdown', 'truncated', ...(paged ? ['nextCursor'] : []))
+        || typeof data.markdown !== 'string' || typeof data.truncated !== 'boolean') return false;
+      if (!paged) return true;
+      return data.markdown.length <= (limit ?? 120000)
+        && (data.markdown.length > 0 || (!previous && !data.truncated))
+        && (data.nextCursor === null || (data.truncated && cursor(data.nextCursor) && data.nextCursor !== previous));
+    }
     case 'wait': return fields(data, 'tab', 'condition', 'elapsedMs')
       && data.condition === (req.params.ready ? 'ready' : 'text')
       && Number.isInteger(data.elapsedMs) && data.elapsedMs >= 0 && data.elapsedMs <= req.timeoutMs;

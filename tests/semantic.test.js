@@ -21,3 +21,19 @@ test('diff handles empty snapshots and falls back to a reset for expensive compa
   assert.equal(diff(large, '二\n'.repeat(5000)), null);
   assert.equal(diff('a'.repeat(70000), 'b'.repeat(70000)), null);
 });
+
+test('read chunks preserve line breaks, emoji and Markdown escapes even at the smallest limit', () => {
+  const { readChunk } = globalThis.ycuSemantic;
+  const value = '标题\n甲🦊乙\\@s7:e1\\\\\\*\n下文';
+  assert.equal(readChunk(value, 0, 5), '标题\n');
+  for (let limit = 2; limit <= value.length; limit++) {
+    let result = '';
+    while (result.length < value.length) {
+      const part = readChunk(value, result.length, limit);
+      assert.ok(part.length > 0 && part.length <= limit && part.isWellFormed());
+      assert.equal((part.match(/\\+$/)?.[0].length ?? 0) % 2, 0);
+      result += part;
+    }
+    assert.equal(result, value);
+  }
+});

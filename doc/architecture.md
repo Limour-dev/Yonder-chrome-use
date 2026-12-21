@@ -38,7 +38,7 @@
 | CLI | 单次参数和超时 | 校验、请求、输出；不选择猜测的当前页 |
 | Native Host | Socket、待响应请求 | 分帧、路由、限流和断线清理；不理解 DOM |
 | Service Worker | Native Port、每页执行队列 | 目标和权限校验、标签页管理、按需注入、消息分发 |
-| Content Script | 当前文档、引用、上次快照 | 读取、操作、差异；不落盘页面内容 |
+| Content Script | 当前文档、引用、上次快照、分页正文和游标 | 读取、操作、差异；不落盘页面内容 |
 | Chrome | 标签页、会话、登录信息 | 浏览器生命周期仍由用户管理 |
 
 - 扩展安装、浏览器启动和 Worker 唤醒时走同一个幂等连接入口。扩展调用 `connectNative`，Chrome 启动 Host；不能由 CLI 直接启动一个脱离 Chrome 的 Host。

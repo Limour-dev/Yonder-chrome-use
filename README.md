@@ -23,7 +23,7 @@ ln -s "$PWD/src/cli.js" ~/.local/bin/ycu
 
 ## 后台搜索
 
-升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status --json` 确认扩展版本为 `0.3.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status --json` 确认扩展版本为 `0.4.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search --json
@@ -36,6 +36,19 @@ ycu read --tab 42
 ```
 
 `snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。仅处理 HTTP(S) 主文档的普通 DOM。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
+
+## 分页读取长文
+
+普通 `read` 提示截断时，从头开始分页。文本模式会在每页末尾提示续读命令；使用 JSON 时，传入上一页返回的 `data.nextCursor`：
+
+```bash
+ycu read --tab 42 --limit 12000 --json
+ycu read --tab 42 --cursor "$cursor" --json  # cursor 为实际返回的非空 nextCursor
+```
+
+依次直接拼接 `data.markdown`，不额外加换行。`nextCursor` 为 `null` 时停止；此时若 `truncated` 仍为 `true`，表示已到 400 万个 UTF-16 码元的总上限，后文未读取。
+
+分页读的是第一页生成时的正文，不随网页更新。查看最新内容用普通 `read`。同一文档重新指定 `--limit` 会开始新一轮，原游标失效。导航或 5 分钟未推进后，核对页面并重新开始。
 
 ## 查看变化和管理后台页
 

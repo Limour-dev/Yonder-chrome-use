@@ -97,6 +97,22 @@ function pages(dispatch) {
 const read = { ...req, action: 'read', tab: 1 };
 const click = { ...read, action: 'click', params: { ref: '@s7:e1' } };
 
+test('a continuation never installs a reader in another document or bypasses site access', async () => {
+  const request = { ...read, params: { cursor: 'c' + '1'.repeat(32) } };
+  const browser = pages(assert.fail);
+  let probes = 0;
+  browser.scripting.executeScript = async () => {
+    probes++;
+    return [{ documentId: 'new', result: { installed: false, url: 'https://example.org/' } }];
+  };
+  assert.equal((await handle(request, browser)).error.code, 'STALE_CURSOR');
+  browser.tabs.get = async id => ({ id, pendingUrl: 'https://example.org/' });
+  assert.equal((await handle(request, browser)).error.code, 'STALE_CURSOR');
+  browser.permissions.contains = async () => false;
+  assert.equal((await handle(request, browser)).error.code, 'PERMISSION_DENIED');
+  assert.equal(probes, 1);
+});
+
 test('target checks do not fall back to another tab or reuse revoked access', async () => {
   let calls = 0;
   const browser = pages(() => { calls++; return { data: { dispatched: true } }; });

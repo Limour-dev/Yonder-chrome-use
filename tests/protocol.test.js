@@ -61,6 +61,8 @@ test('page request schemas require explicit targets, bounded waits and safe open
   for (const [action, params, data] of [
     ['snapshot', { interactive: false }, { snapshotId: 's7', markdown: '', truncated: false }],
     ['read', {}, { markdown: '正文', truncated: true }],
+    ['read', { limit: 2 }, { markdown: '🚀', truncated: true, nextCursor: 'c' + '1'.repeat(32) }],
+    ['read', { cursor: 'c' + '1'.repeat(32) }, { markdown: '末尾', truncated: false, nextCursor: null }],
     ['diff', {}, { snapshotId: 's8', markdown: '', truncated: false, reset: false }],
     ['scroll', { direction: 'down' }, { before: 0, after: 45.5, atBoundary: true }],
     ['back', {}, { requested: 'back' }],
@@ -92,4 +94,22 @@ test('page request schemas require explicit targets, bounded waits and safe open
     'https://user:pass@host/', 'https://chromewebstore.google.com/', 'https://chrome.google.com/webstore']) {
     assert.ok(!validRequest(open(url)));
   }
+});
+
+test('paged reads validate limits, cursors and progress independently of legacy reads', () => {
+  const cursor = 'c' + 'f'.repeat(32);
+  const read = { ...req, tab: 1, action: 'read', params: { limit: 2 } };
+  for (const params of [{ limit: 1 }, { limit: 120001 }, { limit: '10' }, { limit: 5.5 }, { cursor, limit: 10 },
+    { cursor: null }, { cursor: 'c7' }, { cursor: cursor + 'a' }, { cursor: cursor.slice(1) + ';' }]) {
+    assert.equal(validRequest({ ...read, params }), false);
+  }
+  const valid = (fields, params = read.params) => validResponse({ v: 1, id: req.id, ok: true,
+    data: { tab: 1, markdown: '页', truncated: true, ...fields } }, { ...read, params });
+  assert.ok(valid({ nextCursor: cursor }));
+  assert.ok(valid({ nextCursor: null })); // Total budget exhausted.
+  assert.ok(valid({ nextCursor: null, markdown: '', truncated: false }));
+  for (const fields of [{}, { nextCursor: 'bad' }, { nextCursor: cursor, truncated: false },
+    { nextCursor: cursor, markdown: 'abc' }, { nextCursor: cursor, markdown: '' }]) assert.ok(!valid(fields));
+  assert.ok(!valid({ nextCursor: cursor }, { cursor }));
+  assert.ok(!valid({ nextCursor: cursor }, {}));
 });

@@ -20,12 +20,13 @@ function success(id, data) {
 // also rechecks Chrome's current host permissions on each call.
 async function pageCommand(req, api, url, deadline) {
   const target = { tabId: req.tab };
+  const stale = req.params.cursor ? 'STALE_CURSOR' : 'STALE_REF';
   const execute = options => api.scripting.executeScript({ target, world: 'ISOLATED', ...options });
   const [probe] = await execute({ func: () => ({ url: location.href, installed: typeof globalThis.ycu === 'function' }) });
-  if (!probe?.documentId || probe.result?.url !== url) return { error: 'STALE_REF' };
+  if (!probe?.documentId || probe.result?.url !== url) return { error: stale };
   target.documentIds = [probe.documentId];
   if (!probe.result.installed) {
-    if (req.params.ref) return { error: 'STALE_REF' };
+    if (req.params.ref || req.params.cursor) return { error: stale };
     await execute({ files: ['content/semantic.js', 'content/index.js'] });
   }
   if (Date.now() >= deadline) return { error: 'TIMEOUT' };
@@ -61,6 +62,7 @@ async function run(req, api, start) {
       return failure(id, 'RESTRICTED_PAGE');
     }
     if (current.pendingUrl || (!current.url && current.status === 'loading')) {
+      if (params.cursor) return failure(id, 'STALE_CURSOR');
       if (action !== 'wait') return failure(id, params.ref ? 'STALE_REF' : 'BROWSER_ERROR');
     } else {
       if (!publicUrl(current.url)) return failure(id, 'RESTRICTED_PAGE');

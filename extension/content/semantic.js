@@ -121,17 +121,39 @@
     return markdown.length > maxChars ? null : markdown;
   }
 
-  function extract(root, register, interactive) {
+  // Cut only between code points and outside a Markdown escape. Both take
+  // at most two UTF-16 units, so even the smallest page can make progress.
+  function safeEnd(value, start, end) {
+    if (value.codePointAt(end - 1) > 0xffff) return end - 1;
+    let i = end;
+    while (i > start && value[i - 1] === '\\') i--;
+    return end - (end - i) % 2;
+  }
+
+  function readChunk(value, start, limit) {
+    if (value.length - start <= limit) return value.slice(start);
+    // Prefer a nearby line break, retaining it for lossless concatenation.
+    const newline = value.slice(start, start + limit).lastIndexOf('\n');
+    const end = newline + 1 >= limit / 2 ? start + newline + 1 : safeEnd(value, start, start + limit);
+    return value.slice(start, end);
+  }
+
+  function extract(root, { register, interactive, paged } = {}) {
     const lines = [];
-    let remaining = maxChars;
+    let remaining = paged ? 4_000_000 : maxChars - 1;
     let truncated = false;
     let pending = '';
     let prefix = '';
     function emit(line) {
       if (!line || truncated) return;
-      remaining -= line.length + 1;
-      if (remaining < 0) truncated = true;
-      else lines.push(line);
+      if (lines.length) remaining--; // separator
+      if (line.length > remaining) {
+        truncated = true;
+        if (paged && remaining > 0) lines.push(line.slice(0, safeEnd(line, 0, remaining)));
+        return;
+      }
+      lines.push(line);
+      remaining -= line.length;
     }
     function flush() {
       const value = normalize(pending);
@@ -181,5 +203,5 @@
     return { markdown: lines.join('\n'), truncated };
   }
 
-  globalThis.ycuSemantic = { normalize, visible, text, describe, extract, diff };
+  globalThis.ycuSemantic = { normalize, visible, text, describe, extract, readChunk, diff };
 })();

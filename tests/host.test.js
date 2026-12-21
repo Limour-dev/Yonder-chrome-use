@@ -187,6 +187,8 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
   for (const args of [['read'], ['snapshot', '--tab', '-1'], ['wait', '--tab', '2', '--text', 'secret', '--ready'],
     ['wait', '--tab', '2', '--ready', '--timeout', '61s'], ['read', '--tab', '2', '--tab', '3'],
     ['close'], ['reload', '--tab', '2', '-i'], ['back', '--tab', '2', '3'],
+    ['read', '--tab', '2', '--limit', '1e3'], ['read', '--tab', '2', '--cursor', 'secret'],
+    ['read', '--tab', '2', '--limit', '5', '--cursor', 'c' + 'e'.repeat(32)], ['snapshot', '--tab', '2', '--limit', '10'],
     ['scroll', '--tab', '2'], ['scroll', '--tab', '2', 'left'], ['diff', '--tab', '2', '-i'],
     ['click', '--tab', '2', 'button'], ['fill', '--tab', '2', 'secret'], ['open', 'file:///secret']]) {
     const result = await cli(...args, '--json');
@@ -243,4 +245,29 @@ test('CLI and Host round-trip diff, scroll and tab commands; lost writes are amb
   for (const result of await Promise.all(pending)) {
     assert.equal(JSON.parse(result.out).error.code, 'OUTCOME_UNKNOWN');
   }
+});
+
+test('CLI and Host preserve legacy read and expose only validated continuation tokens', async t => {
+  const { cli, start, socket } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const cursor = 'c' + 'a'.repeat(32);
+  for (const [args, params, fields, output] of [
+    [[], {}, {}, /已截断.*--limit/],
+    [['--limit', '20'], { limit: 20 }, { nextCursor: cursor }, new RegExp(`续读：ycu read --tab 7 --cursor ${cursor}`)],
+    [['--cursor', cursor], { cursor }, { nextCursor: null }, /总上限/],
+    [['--cursor', cursor], { cursor }, { nextCursor: null, truncated: false }, /^正文\n$/],
+  ]) {
+    const pending = cli('read', '--tab', '7', ...args);
+    await waitFor(() => host.frames.length === 1);
+    const request = host.frames.shift();
+    assert.deepEqual(request.params, params);
+    const data = { tab: 7, markdown: '正文', truncated: true, ...fields };
+    host.stdin.write(nativeFrame({ v: 1, id: request.id, ok: true, data }));
+    const result = await pending;
+    assert.equal(result.code, 0);
+    assert.match(result.out, output);
+  }
+  host.stdin.end();
+  assert.equal(await host.exited, 0);
 });

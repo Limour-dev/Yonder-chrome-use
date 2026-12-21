@@ -1,6 +1,6 @@
 # Yonder Chrome · 开发设计
 
-状态：Linux 版已实现 P0、P1 和 P2 的 CLI 命令（[安装说明](../README.md)）。长文分页、跨帧读取和截图仍待评估。
+状态：Linux 版已实现 P0、P1 和 P2 的 CLI 命令，支持[长文分页](../README.md#分页读取长文)。跨帧读取和截图仍待评估。
 
 目标：让本地 Yonder Agent 通过命令行读写用户正在使用的 Chrome。人看渲染后的网页，Agent 看带元素引用的 Markdown。两者操作同一份页面，不复制登录状态。
 

@@ -48,6 +48,9 @@ function text(data) {
   if (data.markdown !== undefined) {
     const header = data.reset === undefined ? '' : `[${data.reset ? '完整快照' : '差异'} ${data.snapshotId}]\n`;
     const body = data.reset === false && !data.markdown ? '没有语义变化。' : data.markdown;
+    if (data.nextCursor) return `${body}\n[续读：ycu read --tab ${data.tab} --cursor ${data.nextCursor}]`;
+    if (data.truncated && !data.snapshotId) return body + (data.nextCursor === null
+      ? '\n[已达分页正文总上限，后文未读取]' : `\n[已截断，可分页：ycu read --tab ${data.tab} --limit 12000]`);
     return header + body + (data.truncated ? '\n[已截断]' : '');
   }
   if (data.before !== undefined) return `滚动位置 ${data.before} → ${data.after} px${data.atBoundary ? ' · 已到边界' : ''}`;
@@ -63,6 +66,7 @@ function text(data) {
 function parse(args, id) {
   const { values, positionals, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
     tab: { type: 'string' }, interactive: { type: 'boolean', short: 'i' },
+    limit: { type: 'string' }, cursor: { type: 'string' },
     ready: { type: 'boolean' }, text: { type: 'string' }, timeout: { type: 'string' },
   } });
   if (tokens.filter(t => t.kind === 'option').length !== Object.keys(values).length) return;
@@ -76,6 +80,10 @@ function parse(args, id) {
   if (timeout !== undefined) {
     if (action !== 'wait' || !/^\d+(ms|s)$/.test(timeout)) return;
     req.timeoutMs = parseInt(timeout, 10) * (timeout.endsWith('ms') ? 1 : 1000);
+  }
+  if (params.limit !== undefined) {
+    if (!/^\d+$/.test(params.limit)) return;
+    params.limit = Number(params.limit);
   }
   if (action === 'snapshot') params.interactive ??= false;
   const keys = action === 'open' ? ['url'] : action === 'fill' ? ['ref', 'text']

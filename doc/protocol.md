@@ -16,11 +16,12 @@
 | P1 | `wait --tab ID (--ready 或 --text TEXT) [--timeout 15s]` | 实际满足的条件与耗时 |
 | P1 | `fill --tab ID REF TEXT` | 允许的普通输入框已回读匹配，响应不回显值 |
 | P1 | `click --tab ID REF` | `dispatched` 表示已派发；业务结果另查 |
+| P2 | `read --tab ID --limit N` 或 `read --tab ID --cursor TOKEN` | 开始分页或续读固定正文，不改变引用 |
 | P2 | `diff --tab ID` | 相对最近快照的语义变化及新快照 ID |
 | P2 | `scroll --tab ID up` 或 `scroll --tab ID down` | 前后滚动位置或已到边界 |
 | P2 | `back`、`reload`、`close`（均需 `--tab ID`） | 导航请求状态或经核实已关闭 |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.3.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.4.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
@@ -33,6 +34,7 @@ P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个�
 | `open` | `{"url":"https://example.org/"}`，不接受 URL 用户名或密码 | 无 |
 | `snapshot` | `{"interactive":false}` | `snapshotId`、`markdown`、`truncated` |
 | `read` | `{}` | `markdown`、`truncated` |
+| `read` 分页 | `{"limit":12000}` 或 `{"cursor":"c0123456789abcdef0123456789abcdef"}` | `markdown`、`truncated`、`nextCursor` |
 | `wait` | `{"ready":true}` 或 `{"text":"搜索结果"}` | `condition`（`ready` 或 `text`）、`elapsedMs` |
 | `fill` | `{"ref":"@s7:e1","text":"关键词"}` | `matched: true` |
 | `click` | `{"ref":"@s7:e2"}` | `dispatched: true` |
@@ -40,6 +42,10 @@ P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个�
 | `scroll` | `{"direction":"up"}` 或 `{"direction":"down"}` | `before`、`after`（CSS 像素）、`atBoundary`（操作后是否到达指定方向边界） |
 | `back` / `reload` | `{}` | `requested`（`back` 或 `reload`） |
 | `close` | `{}` | `closed: true`（已核实目标 ID 消失） |
+
+`read` 不带分页参数时保持原请求和响应格式。`--limit` 指定每页上限（整数 2–120000，单位为 UTF-16 码元），与 `--cursor` 互斥。续读继承第一页的上限。`nextCursor` 为 `c` 加 32 位小写十六进制数字时，`truncated: true`，用该游标读取下一页；为 `null` 时停止。停止时 `truncated: false` 表示读完，`true` 表示达到了正文总上限。详见[长文分页](semantic-dom.md#长文分页p2)。
+
+仅最近一次成功续读所用的游标可重试，返回相同内容和下一游标，不会跳页。更早的游标、新一轮分页前的游标以及其他文档的游标均不可用。
 
 `diff` 的 `reset: true` 表示返回当前快照而非补丁；`reset: false` 时 `markdown` 只包含 `- ` 删除行和 `+ ` 新增行，空串表示无语义变化。两种情况都会替换引用。详见[增量观察](semantic-dom.md)。
 
@@ -90,6 +96,7 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `ACTIVE_TAB` | 不关闭窗口的活动页，不为关闭而切换前台 |
 | `NO_BACK_ENTRY` | 无可确认的同源上一页，核实目标 URL 和当前页面 |
 | `STALE_REF` | 重新快照，核实目标后使用新引用 |
+| `STALE_CURSOR` | 核对目标后用 `read --limit` 重新开始，丢弃上一轮拼接结果 |
 | `UNSUPPORTED_ACTION` | 检查快照中列出的可用操作；不猜测相近动作 |
 | `VALUE_MISMATCH` | 输入回读不匹配或控件被替换，先核实再决定下一步 |
 | `TIMEOUT` | 指定条件未按时满足；可先处理无依赖的其他工作 |

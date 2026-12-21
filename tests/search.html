@@ -24,6 +24,8 @@
   <button id="rename">修改名称</button>
   <button id="reuse">修改记录</button>
   <a href="?next=1">下一页</a>
+  <section><button id="toggle">切换长文</button></section>
+  <p id="long"></p>
 </main>
 <script>
   let submissions = 0;
@@ -49,6 +51,10 @@
   get('replace').onclick = () => get('target').replaceWith(get('target').cloneNode(true));
   get('rename').onclick = () => { get('target').textContent = '新目标'; };
   get('reuse').onclick = () => { document.querySelector('article h2').textContent = '记录乙'; };
+  get('toggle').onclick = () => {
+    const article = get('long');
+    article.textContent = article.textContent ? '' : '测试🦊'.repeat(35000) + '末尾';
+  };
   if (location.search) document.querySelector('h1').textContent = '第二页';
   if (performance.getEntriesByType('navigation')[0].type === 'reload') {
     document.querySelector('h1').textContent = '重新载入完成';

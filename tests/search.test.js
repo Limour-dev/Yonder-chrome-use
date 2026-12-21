@@ -27,7 +27,7 @@ function ref(snapshot, label) {
 }
 
 // Opt-in only. Use a connected test profile; this creates two background tabs.
-test('real Chrome: background search, diff, scrolling, history and verified close', { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+test('real Chrome: background search, paged reads, diff, scrolling, history and verified close', { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
   const html = readFileSync(new URL('search.html', import.meta.url));
   const server = createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -112,9 +112,27 @@ test('real Chrome: background search, diff, scrolling, history and verified clos
     await page('click', ref(current, change));
     await assert.rejects(page('click', ref(current, '旧目标')), /STALE_REF/);
   }
+  // A single block larger than a legacy response. Collapse it with the same
+  // snapshot reference while reading, then finish the original frozen text.
+  const toggle = ref(await page('snapshot'), '切换长文');
+  const prefix = (await page('read')).markdown;
+  await page('click', toggle);
+  assert.equal((await page('read')).truncated, true);
+  const first = await page('read', '--limit', 50001);
+  await assert.rejects(cli('read', '--tab', a, '--cursor', first.nextCursor), /STALE_CURSOR/);
+  await page('click', toggle);
+  assert.equal((await page('read')).markdown, prefix);
+  const second = await page('read', '--cursor', first.nextCursor);
+  assert.deepEqual(await page('read', '--cursor', first.nextCursor), second);
+  const last = await page('read', '--cursor', second.nextCursor);
+  assert.equal(last.nextCursor, null);
+  assert.equal(last.truncated, false);
+  assert.ok(first.markdown + second.markdown + last.markdown === prefix + '\n' + '测试🦊'.repeat(35000) + '末尾');
+  const pending = await page('read', '--limit', 20);
   const current = await page('snapshot');
   await page('click', ref(current, '下一页')).catch(error => assert.match(error.message, /OUTCOME_UNKNOWN/));
   await page('wait', '--text', '第二页');
+  await assert.rejects(page('read', '--cursor', pending.nextCursor), /STALE_CURSOR/);
   await assert.rejects(page('click', ref(current, '搜索')), /STALE_REF/);
   assert.equal((await page('diff')).reset, true);
   assert.equal((await page('back')).requested, 'back');
