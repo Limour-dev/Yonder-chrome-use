@@ -60,6 +60,7 @@ test('page request schemas require explicit targets, bounded waits and safe open
   const ref = '@s7:e1';
   for (const [action, params, data] of [
     ['snapshot', { interactive: false }, { snapshotId: 's7', markdown: '', truncated: false }],
+    ['screenshot', { format: 'png' }, { image: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
     ['read', {}, { markdown: '正文', truncated: true }],
     ['read', { frames: true }, { markdown: '[iframe 未读取]', truncated: false }],
     ['read', { frames: true, limit: 8 }, { markdown: '正文', truncated: false, nextCursor: null }],
@@ -110,6 +111,17 @@ test('page request schemas require explicit targets, bounded waits and safe open
   for (const url of [null, 'example.org', 'file:///tmp', 'javascript:void(0)', 'chrome://settings',
     'https://user:pass@host/', 'https://chromewebstore.google.com/', 'https://chrome.google.com/webstore']) {
     assert.ok(!validRequest(open(url)));
+  }
+});
+
+test('screenshots accept no file path or arbitrary debugger options on the wire', () => {
+  const shot = { ...req, tab: 7, action: 'screenshot', params: { format: 'jpeg' } };
+  assert.ok(validRequest(shot));
+  for (const params of [{}, { format: 'gif' }, { format: 'png', path: '/tmp/x' }, { format: 'png', method: 'Page.enable' }]) {
+    assert.ok(!validRequest({ ...shot, params }));
+  }
+  for (const image of [null, '', 'not an image', '////', '/9j/AAAA', '/9j/!!!!/9k=', 'AAAA'.repeat(MAX_BYTES / 4 + 1)]) {
+    assert.ok(!validResponse({ v: 1, id: req.id, ok: true, data: { tab: 7, image } }, shot));
   }
 });
 

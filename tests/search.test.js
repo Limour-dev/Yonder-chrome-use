@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
+import { inflateSync } from 'node:zlib';
 import { checkDirectory, checkSocket, socketPath } from '../src/ipc.js';
 
 const exec = promisify(execFile);
@@ -36,6 +37,41 @@ async function serve(t, handler) {
   t.after(() => server.close());
   return `http://127.0.0.1:${server.address().port}/`;
 }
+
+test('real Chrome: screenshot captures the requested background surface without activating it',
+  { skip: process.env.YCU_TEST_CHROME !== '1' || process.env.YCU_TEST_SCREENSHOT !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => res.end(`
+      <style>html { background: #1659ca }</style><main>后台截图</main>
+      <script>function check() {
+        if (!document.hidden) document.querySelector('main').textContent = '曾被激活';
+      } check(); document.addEventListener('visibilitychange', check);</script>`));
+    const dir = mkdtempSync('/tmp/ycu-screenshot-');
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const { tab } = await cli('open', origin);
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    try {
+      await page('wait', '--text', '后台截图');
+      const path = `${dir}/后台.png`;
+      const data = await page('screenshot', path);
+      const png = readFileSync(path);
+      assert.deepEqual(data, { tab, path, format: 'png', bytes: png.length });
+      // For the very first pixel all PNG filter predictors are zero (RGB or RGBA).
+      assert.equal(png[24], 8);
+      assert.ok([2, 6].includes(png[25]));
+      const chunks = [];
+      for (let i = 8; i < png.length;) {
+        const size = png.readUInt32BE(i);
+        if (png.toString('ascii', i + 4, i + 8) === 'IDAT') chunks.push(png.subarray(i + 8, i + 8 + size));
+        i += size + 12;
+      }
+      assert.equal(inflateSync(Buffer.concat(chunks)).toString('hex', 1, 4), '1659ca');
+      assert.equal((await page('screenshot', `${dir}/后台.jpg`)).format, 'jpeg');
+      assert.equal((await cli('tabs')).tabs.find(item => item.tab === tab).active, false);
+      assert.match((await page('read')).markdown, /后台截图/);
+    } finally {
+      await page('close');
+    }
+  });
 
 test('real Chrome: run async files in the checked page and return JSON without replay',
   { skip: process.env.YCU_TEST_CHROME !== '1' || process.env.YCU_TEST_RUN !== '1' }, async t => {

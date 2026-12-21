@@ -1,6 +1,6 @@
 ---
 name: chrome-use
-description: 当用户需要在本机 Chrome 中查看标签页、后台打开网页、读取正文、站内检索、填写表单或核实操作结果时使用。也可指导首次连接。
+description: 当用户需要在本机 Chrome 中查看标签页、后台打开网页、截图、读取正文、站内检索、填写表单或核实操作结果时使用。也可指导首次连接。
 compatibility: Linux、Node.js 22+、Google Chrome 普通 Profile。首次连接需要用户加载随附扩展并注册 Native Host。
 license: 见 LICENSE
 ---
@@ -34,6 +34,12 @@ ycu status
 设置选中状态时优先用 `ycu check --tab 42 @s7:e1`（原生复选框或单选按钮）或 `ycu uncheck --tab 42 @s7:e1`（仅复选框），而不是 `click` 切换。只用快照列出的动作，状态已匹配时不会再次点击。切换单选按钮直接 `check` 目标项。状态改变后取新快照，核实 `checked`、`unchecked` 和页面结果。
 
 看到 `@s7:e3 combobox "排序" o1:"默认" selected o2:"最新发布" select` 时，可用 `ycu select --tab 42 @s7:e3 o2` 选择「最新发布」。仅用同一控件行列出的可用编号，不猜编号，不选 `disabled` 项。同名项先核对分组。选择后用新快照核实 `selected` 和关联控件变化。
+
+## 后台截图
+
+仅在用户需要截图时，先用 `ycu tabs` 确认目标，等待所需内容出现，再用 `ycu screenshot --tab 42 ./page.png` 保存该页当前视口。使用可信的本地新路径，不覆盖已有文件。截图保留输入内容和跨源子页等原始像素，不自动上传。`TOO_LARGE` 时可改用 `.jpg`。`SCREENSHOT_FAILED` 时先核实页面，不切到前台补截。
+
+`ycu tabs` 中带 `*` 的页使用 `captureVisibleTab`，失败不改用调试器。`SCREENSHOT_DISABLED` 时，仅经用户明确同意后在本 Skill 目录运行 `node scripts/screenshot-permission.js visible`（增加 `<all_urls>`），请用户在 `chrome://extensions` 重新加载扩展。`BACKGROUND_CAPTURE_DISABLED` 表示目标是非活动页，只有用户明确同意额外的网页调试权限后才用 `background` 参数启用 `debugger`。切回 `visible` 移除调试权限，`off` 关闭截图权限。每次变更后需重新加载扩展。
 
 ## 复杂操作
 

@@ -1,4 +1,5 @@
 import { failure, lostReply, MAX_BYTES, publicUrl, validRequest, validResult, VERSION } from './protocol.js';
+import { screenshot } from './screenshot.js';
 
 const queues = new Map();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -67,12 +68,16 @@ async function runFile(req, api, target, url, deadline) {
 
 // Pin both installation and dispatch to the probed main document. executeScript
 // also rechecks Chrome's current host permissions on each call.
-async function pageCommand(req, api, url, deadline) {
+async function pageCommand(req, api, current, deadline) {
+  const { url } = current;
   const target = { tabId: req.tab };
-  const stale = req.params.cursor ? 'STALE_CURSOR' : req.action === 'run' ? 'BROWSER_ERROR' : 'STALE_REF';
+  const stale = req.params.cursor ? 'STALE_CURSOR' : ['run', 'screenshot'].includes(req.action) ? 'BROWSER_ERROR' : 'STALE_REF';
   const execute = options => api.scripting.executeScript({ target, world: 'ISOLATED', ...options });
   const [probe] = await execute({ func: () => ({ url: location.href, installed: typeof globalThis.ycu === 'function' }) });
   if (!probe?.documentId || probe.result?.url !== url) return { error: stale };
+  if (req.action === 'screenshot') {
+    return screenshot(api, current, probe.documentId, req.params.format, deadline);
+  }
   target.documentIds = [probe.documentId];
   if (req.action === 'run') return runFile(req, api, target, url, deadline);
   if (!probe.result.installed) {
@@ -131,7 +136,7 @@ async function run(req, api, start) {
       }
       let result;
       try {
-        result = await pageCommand(req, api, current.url, deadline);
+        result = await pageCommand(req, api, current, deadline);
       } catch {
         return failure(id, 'RESTRICTED_PAGE');
       }

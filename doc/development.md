@@ -12,6 +12,7 @@ skills/chrome-use/        可独立安装的完整 Skill
     manifest.json         权限与入口
     background.js         Native Port 和重连
     browser.js            标签页管理、排队、脚本注入和等待
+    screenshot.js         指定标签页视口截图和临时调试连接清理
     protocol.js           共享命令契约和错误码
     content/
       semantic.js         DOM 提取与 Markdown 格式化
@@ -19,6 +20,7 @@ skills/chrome-use/        可独立安装的完整 Skill
   scripts/
     cli.js                ycu 命令和退出码
     register.js           注册当前用户的 Native Host
+    screenshot-permission.js  显式配置截图权限
     host.js               Native Host
     ipc.js                Unix Socket
     protocol.js           消息分帧
@@ -61,7 +63,7 @@ Node 和 MV3 Worker 使用 ESM。按需注入的 Content Script 不直接假定�
 - [x] `run` 通过 `userScripts.execute` 执行本地 JS 文件。在独立的 Linux Google Chrome 159 Profile 实测严格 CSP 页面中的异步 DOM 修改、页面变量、中文结果、语法错误、异常后未重放和不可序列化结果。
 - [x] `select` 按快照编号选择原生下拉框选项。隔离的 Linux Google Chrome 159 实测同名同值选项、禁用分组、隐藏项、事件顺序、回滚、选项替换、内部值变化及差异快照。
 - [x] `check` / `uncheck` 按目标状态操作原生复选框和单选按钮。隔离的 Linux Google Chrome 159 实测已匹配时不触发事件、单选组互斥、半选拒绝、取消点击、回滚、替换节点、内部值变化及同址历史项变更后旧引用失效。
-- [ ] 评估普通页面截图。`captureVisibleTab` 只能捕获窗口当前可见页，不得把前台用户页面误当成目标后台页；未解决目标校验前不提供后台截图。
+- [x] [截图](../README.md#后台截图)在隔离的 Linux Google Chrome 159 实测：仅 `visible` 权限时活动页通过 `captureVisibleTab` 保存 PNG 和 JPEG，拒绝非活动页。开启 `background` 后验证非活动页 PNG 首像素与测试页背景色一致，JPEG 可写，目标保持后台。模拟测试覆盖切页又切回、同址换页、调试连接超时、超限和文件防覆盖。
 - [ ] 如需支持 macOS，验证 Host 注册路径、启动方式和本地 IPC。首版不为未来平台引入网络服务。
 
 ## 回归检查

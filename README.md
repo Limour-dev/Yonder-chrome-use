@@ -3,7 +3,7 @@
 
 ## 连接 Chrome（Linux）
 
-支持查看标签页、后台打开网页、读取正文和差异、等待内容、按快照引用填写、勾选、选择下拉选项和点击，滚动、返回、刷新、关闭后台页，以及[在页面执行 JS 文件](#在页面执行-js-文件)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
+支持查看标签页、后台打开网页、读取正文和差异、等待内容、按快照引用填写、勾选、选择下拉选项和点击，滚动、返回、刷新、关闭后台页、[后台截图](#后台截图)，以及[在页面执行 JS 文件](#在页面执行-js-文件)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
 
 ### 安装到 Codex
 
@@ -42,7 +42,7 @@ CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JS
 
 ## 后台搜索
 
-升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status` 确认扩展版本为 `0.8.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status` 确认扩展版本为 `0.9.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search
@@ -55,6 +55,28 @@ ycu read --tab 42
 ```
 
 `snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。默认处理 HTTP(S) 主文档的普通 DOM。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
+
+## 后台截图
+
+`screenshot` 只截指定标签页的当前视口，不切换标签页，不滚动拼接。先用 `ycu tabs` 核对目标。带 `*` 的标签页是所在窗口的活动页，即使该窗口未聚焦，也使用 `captureVisibleTab`，不连接调试器。建议先配置 `visible` 模式：
+
+```bash
+node "$SKILL_DIR/scripts/screenshot-permission.js" visible
+```
+
+这会在已安装 Skill 的 `assets/extension/manifest.json` 添加 `<all_urls>`，使 Chrome 允许无需点击扩展的活动页截图，不添加 `debugger`。在 `chrome://extensions` 重新加载扩展并确认权限，再执行：
+
+```bash
+ycu tabs
+ycu wait --tab 42 --ready
+ycu screenshot --tab 42 ./page.png
+```
+
+非活动页（例如 `ycu open` 新开的后台页）不能用 `captureVisibleTab`。只有确需截取这类页面时，才将上面脚本的参数改为 `background` 并重新加载扩展。该模式额外申请 `debugger` 权限，可调试网页，截图时 Chrome 可能显示调试提示。活动页仍只用 `captureVisibleTab`，失败不转用调试器。切回 `visible` 可移除调试权限。
+
+截图包含输入内容和跨源子页等原始画面，不经过正文过滤。只在本地新建权限为 `0600` 的文件，不覆盖已有文件。`--json` 返回 `tab`、`path`、`format` 和 `bytes`，不打印图片。若 PNG 超过消息上限（`TOO_LARGE`），可改用 `./page.jpg` 或 `./page.jpeg`。
+
+关闭截图权限用同一脚本的 `off` 参数，然后重新加载扩展。更新 Skill 可能恢复默认清单。其他命令不需要这项权限。
 
 ## 勾选复选框和单选按钮
 
@@ -133,7 +155,7 @@ ycu diff --tab 42
 
 `ycu back --tab 42` 只返回可确认的同源上一页。`ycu reload --tab 42` 请求刷新。导航后用 `wait --text` 和 `read` 核实实际内容。`ycu close --tab 42` 拒绝关闭窗口的活动页，成功表示已核实目标消失。
 
-开发测试：`node --test` 默认只用临时目录和模拟的 Chrome API。已连接**独立测试 Profile** 时，运行 `YCU_TEST_CHROME=1 node --test tests/search.test.js` 实测浏览器链路。已开启用户脚本时，在命令前再加 `YCU_TEST_RUN=1` 一并测试 `run`。测试仅在回环地址临时提供[搜索页](tests/search.html)和嵌套子页，成功时关闭本次创建的后台标签页。
+开发测试：`node --test` 默认只用临时目录和模拟的 Chrome API。已连接**独立测试 Profile** 时，运行 `YCU_TEST_CHROME=1 node --test tests/search.test.js` 实测浏览器链路。已开启相应权限时，在命令前加 `YCU_TEST_RUN=1` 测试 `run`，加 `YCU_TEST_SCREENSHOT=1` 测试后台截图。测试仅在回环地址临时提供[搜索页](tests/search.html)和嵌套子页，成功时关闭本次创建的后台标签页。
 
 ## 开启自动开发
 

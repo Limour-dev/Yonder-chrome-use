@@ -202,6 +202,8 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
     ['read', '--tab', '2', '--limit', '1e3'], ['read', '--tab', '2', '--cursor', 'secret'],
     ['read', '--tab', '2', '--frames', '--cursor', 'c' + 'a'.repeat(32)], ['snapshot', '--tab', '2', '--frames'],
     ['read', '--tab', '2', '--limit', '5', '--cursor', 'c' + 'e'.repeat(32)], ['snapshot', '--tab', '2', '--limit', '10'],
+    ['screenshot', '--tab', '7'], ['screenshot', 'secret.png'], ['screenshot', '--tab', '7', 'secret.gif'],
+    ['screenshot', '--tab', '7', '-i', 'secret.png'], ['screenshot', '--tab', '7', 'secret.png', 'secret.jpg'],
     ['run', '--tab', '7'], ['run', 'secret'], ['run', '--tab', '7', 'secret', '-i'], ['run', '--tab', '7', 'a', 'b'],
     ['scroll', '--tab', '2'], ['scroll', '--tab', '2', 'left'], ['diff', '--tab', '2', '-i'],
     ['click', '--tab', '2', 'button'], ['fill', '--tab', '2', 'secret'], ['open', 'file:///secret']]) {
@@ -210,6 +212,62 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
     assert.equal(JSON.parse(result.out).error.code, 'INVALID_REQUEST');
     assert.doesNotMatch(result.err + result.out, /secret/);
   }
+});
+
+test('screenshot permission is a reversible, explicit opt-in on an installed skill', t => {
+  const { skill } = sandbox(t);
+  const manifest = join(skill, 'assets/extension/manifest.json');
+  const toggle = mode => spawnSync(process.execPath, [join(skill, 'scripts/screenshot-permission.js'), mode]);
+  assert.equal(toggle('off').status, 0);
+  const original = readFileSync(manifest, 'utf8');
+  assert.equal(toggle('invalid').status, 2);
+  assert.equal(readFileSync(manifest, 'utf8'), original);
+  const expected = JSON.parse(original);
+  assert.ok(!expected.permissions.includes('debugger'));
+  expected.host_permissions.push('<all_urls>');
+  for (const mode of ['visible', 'background', 'background', 'visible']) {
+    assert.equal(toggle(mode).status, 0);
+    const permissions = mode === 'background' ? [...expected.permissions, 'debugger'] : expected.permissions;
+    assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')), { ...expected, permissions });
+  }
+  assert.equal(toggle('off').status, 0);
+  assert.equal(readFileSync(manifest, 'utf8'), original);
+});
+
+test('screenshot keeps paths local, rejects invalid images and creates only new private files', async t => {
+  const { cli, home, start, socket } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const bytes = Buffer.from(image, 'base64');
+  async function shot(path, payload, json = true) {
+    const pending = cli('screenshot', '--tab', '7', path, ...(json ? ['--json'] : []));
+    await waitFor(() => host.frames.length === 1);
+    const req = host.frames.shift();
+    assert.deepEqual(req, { v: 1, id: req.id, action: 'screenshot', tab: 7, params: { format: 'png' }, timeoutMs: 15000 });
+    host.stdin.write(nativeFrame({ v: 1, id: req.id, ok: true, data: { tab: 7, image: payload } }));
+    const { out, err, code } = await pending;
+    assert.equal(err, '');
+    assert.doesNotMatch(out, /iVBOR/);
+    if (!json) return out;
+    const result = JSON.parse(out);
+    assert.equal(code, result.ok ? 0 : 1);
+    return result;
+  }
+  const path = join(home, '后台 图.png');
+  assert.equal((await shot(path, image.slice(0, -4))).error.code, 'INVALID_RESPONSE');
+  assert.equal(existsSync(path), false);
+  assert.deepEqual((await shot(path, image)).data, { tab: 7, path, format: 'png', bytes: bytes.length });
+  assert.deepEqual(readFileSync(path), bytes);
+  assert.equal(lstatSync(path).mode & 0o777, 0o600);
+  writeFileSync(path, 'keep');
+  const link = join(home, 'link.png');
+  symlinkSync(path, link);
+  for (const file of [path, link]) assert.equal((await shot(file, image)).error.code, 'SCREENSHOT_FILE_ERROR');
+  assert.equal(readFileSync(path, 'utf8'), 'keep');
+  assert.match(await shot('new.PNG', image, false), /截图已保存到 "new.PNG"/);
+  host.stdin.end();
+  assert.equal(await host.exited, 0);
 });
 
 test('run reads bounded UTF-8 source locally, prints Markdown and treats disconnect as a lost write', async t => {

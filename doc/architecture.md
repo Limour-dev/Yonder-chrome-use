@@ -13,13 +13,14 @@
                    │ Native Messaging，stdin / stdout
              MV3 Service Worker
                  ├─ chrome.tabs：标签页与导航
+                 ├─ chrome.debugger：仅显式启用的 screenshot，按 tabId 截图
                  ├─ chrome.userScripts：仅 run，按需执行一次页面脚本
                  └─ chrome.scripting：按需注入隔离世界
                           │ executeScript → documentId
                     Content Script → 当前文档的 DOM
 ```
 
-首版：Linux、一个系统用户、一个普通 Chrome Profile、Node.js 22+、原生 JavaScript，零第三方运行时依赖。无编译步骤，不启动或安装 Chrome，不改启动参数，不拷贝 Profile。不需要 Rust、MCP、HTTP 服务、WebSocket、CDP、`chrome.debugger`、Playwright 或 WebDriver。
+首版：Linux、一个系统用户、一个普通 Chrome Profile、Node.js 22+、原生 JavaScript，零第三方运行时依赖。无编译步骤，不启动或安装 Chrome，不改启动参数，不拷贝 Profile。不需要 Rust、MCP、HTTP 服务、WebSocket、Playwright 或 WebDriver。仅可选的截图功能使用 `chrome.debugger` 调用固定的 CDP 命令，不开放调试端口。
 
 ## 一次性设置
 
@@ -30,7 +31,9 @@
 
 ### MV3 清单
 
-当前[清单](../skills/chrome-use/assets/extension/manifest.json)只申请 `nativeMessaging`、`scripting`、`userScripts` 和 HTTP(S) 站点访问，禁止隐身模式。站点权限已允许读取对应标签页的标题和 URL，不申请 `tabs`、`storage`、`cookies` 或 `debugger`。不依赖 `activeTab`，不静态注入所有网站。全站授权本身已能读取大量登录后内容，应把扩展和该系统用户下的程序视为高信任组件。
+默认[清单](../skills/chrome-use/assets/extension/manifest.json)只申请 `nativeMessaging`、`scripting`、`userScripts` 和 HTTP(S) 站点访问，禁止隐身模式。站点权限已允许读取对应标签页的标题和 URL，不申请 `tabs`、`storage`、`cookies` 或 `debugger`。不依赖 `activeTab`，不静态注入所有网站。全站授权本身已能读取大量登录后内容，应把扩展和该系统用户下的程序视为高信任组件。
+
+[截图开关](../README.md#后台截图)仅修改本地安装的清单。`visible` 为无用户手势的 `captureVisibleTab` 增加 `<all_urls>`；仍只允许 HTTP(S) 目标。`background` 额外增加 `debugger`，Chrome 不支持在 `optional_permissions` 中动态申请此权限。调试权限不只限于截图，直到移除并重载。CLI 不修改权限。
 
 ## 生命周期与职责
 
@@ -45,6 +48,9 @@
 - 扩展安装、浏览器启动和 Worker 唤醒时走同一个幂等连接入口。扩展调用 `connectNative`，Chrome 启动 Host；不能由 CLI 直接启动一个脱离 Chrome 的 Host。
 - Port 断开后清理挂起请求，采用有上限的退避重连。Worker 可被回收；不依赖其内存永久存在。Host 在 stdin 结束时退出。出现第二个 Profile 时拒绝抢占已有 Socket。
 - 每次访问 DOM 用 `executeScript` 探测主文档，按返回的 `documentId` 在隔离世界按需加载普通脚本并派发固定动作。每次派发由 Chrome 再检查权限。`fill`、`select`、`check`、`uncheck` 和 `click` 要求该文档已持有对应引用；不在新文档恢复或重试。
+- `screenshot` 在取帧前后检查标签页、窗口、活动状态、完整 URL 和主文档 `documentId`，发现变化即丢弃结果，不激活目标。校验与取帧不是原子操作。
+  - 窗口活动页只调用 `captureVisibleTab(windowId)`，同时监听窗口切页和目标移出事件，连切走又切回也丢弃。失败不回退到调试器。
+  - 非活动页仅在显式授权后按 `tabId` 临时附加调试器，只调用 `Page.captureScreenshot`。附加成功后在 `finally` 中断开，超时也清理；旧会话清理前不允许在同一页再次附加。
 - `run` 复用主文档探测和每页队列，但不进入 Content Script。CLI 读取本地文件，只发送源码。Worker 检查[用户脚本开关](https://developer.chrome.com/docs/extensions/reference/api/userScripts)，用 `chrome.userScripts.execute` 绑定探测到的 `documentId`，在 `MAIN` 世界执行一次，不注册持久脚本。Node、Worker 和扩展隔离世界均不执行用户代码。
 - `open` 默认 `active: false`。不切换前台、不自动关闭用户标签页。显式 `close` 在调用 `tabs.remove` 前检查目标不是活动页，随后用未过滤的 `tabs.query` 核实 ID 已消失。检查与关闭不是原子操作。后台节流、页面被冻结或站点要求前台交互时，报告实际状态，不擅自抢焦点。
 - `reload` 只对指定 ID 调用 `tabs.reload`。Chrome 的浏览器返回动作可能跳过没有用户手势的历史记录。`back` 在目标文档内通过 Navigation API 确认同源 HTTP(S) 上一项，才调用 `history.back()`，不读取跨站历史、不增加权限。

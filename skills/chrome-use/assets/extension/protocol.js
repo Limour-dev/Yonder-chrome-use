@@ -4,11 +4,15 @@ export const MAX_BYTES = 900 * 1024;
 const writes = ['open', 'run', 'fill', 'select', 'check', 'uncheck', 'click', 'scroll', 'back', 'reload', 'close'];
 
 const messages = {
-  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|snapshot|read|wait|run|fill|select|check|uncheck|click|diff|scroll|back|reload|close [参数] [--json]',
+  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|snapshot|screenshot|read|wait|run|fill|select|check|uncheck|click|diff|scroll|back|reload|close [参数] [--json]',
   INVALID_RESPONSE: '浏览器返回了无效响应。',
   NOT_CONNECTED: '未连接到扩展，请检查 Chrome、扩展和 Native Host 注册。',
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',
   TOO_LARGE: '消息超过 900 KiB。',
+  SCREENSHOT_DISABLED: '活动页截图需要 <all_urls> 权限，请确认 visible 配置并重新加载扩展。',
+  BACKGROUND_CAPTURE_DISABLED: '目标不是窗口活动页，未配置后台截图权限。',
+  SCREENSHOT_FAILED: '截图失败，请检查目标页面、活动页状态和截图频率。',
+  SCREENSHOT_FILE_ERROR: '无法保存截图，请指定可写目录中不存在的文件。',
   SCRIPT_FILE_ERROR: '请提供可读、非空的 UTF-8 脚本文件。',
   USER_SCRIPTS_DISABLED: '请使用 Chrome 135+，并在扩展详情中开启「允许用户脚本」（138 之前开启开发者模式）。',
   SCRIPT_ERROR: '脚本编译或执行失败，请先核实页面状态。',
@@ -83,6 +87,7 @@ export function validRequest(req) {
     case 'scroll': return fields(p, 'direction') && ['up', 'down'].includes(p.direction);
     case 'open': return fields(p, 'url') && validUrl(p.url);
     case 'run': return fields(p, 'code') && typeof p.code === 'string' && !!p.code.trim();
+    case 'screenshot': return fields(p, 'format') && ['png', 'jpeg'].includes(p.format);
     case 'snapshot': return fields(p, 'interactive') && typeof p.interactive === 'boolean';
     case 'wait': return (fields(p, 'ready') && p.ready === true)
       || (fields(p, 'text') && typeof p.text === 'string' && !!p.text.trim());
@@ -109,6 +114,17 @@ export function validResult(value, depth = 0) {
     && Object.values(value).every(item => validResult(item, depth + 1));
 }
 
+// CDP returns base64 without a data URL prefix. Reject malformed or mismatched
+// envelopes before the CLI decodes anything to a local file.
+export function validImage(image, format) {
+  if (typeof image !== 'string' || !image.length || image.length > MAX_BYTES
+    || image.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image)) return false;
+  const bytes = atob(image);
+  return format === 'png'
+    ? bytes.startsWith('\x89PNG\r\n\x1a\n\0\0\0\rIHDR') && bytes.endsWith('IEND\xaeB`\x82')
+    : format === 'jpeg' && bytes.startsWith('\xff\xd8\xff') && bytes.endsWith('\xff\xd9');
+}
+
 export function validResponse(res, req) {
   if (res?.v !== VERSION || res.id !== req.id) return false;
   if (res.ok === false) {
@@ -125,6 +141,7 @@ export function validResponse(res, req) {
     case 'tabs': return fields(data, 'tabs') && Array.isArray(data.tabs) && data.tabs.every(validTab);
     case 'open': return fields(data, 'tab') && tabId(data.tab);
     case 'run': return fields(data, 'tab', 'result') && validResult(data.result);
+    case 'screenshot': return fields(data, 'tab', 'image') && validImage(data.image, req.params.format);
     case 'back': case 'reload': return fields(data, 'tab', 'requested') && data.requested === req.action;
     case 'close': return fields(data, 'tab', 'closed') && data.closed === true;
     case 'scroll': return fields(data, 'tab', 'before', 'after', 'atBoundary')

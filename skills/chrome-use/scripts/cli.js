@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { parseArgs } from 'node:util';
 import { failure, lostReply, MAX_BYTES, validRequest, validResponse, VERSION } from '../assets/extension/protocol.js';
@@ -58,6 +58,7 @@ function resultMarkdown(value, indent = '') {
 
 function markdown(data, params) {
   if (Object.hasOwn(data, 'result')) return resultMarkdown(data.result);
+  if (data.path !== undefined) return `标签页 ${data.tab} 截图已保存到 ${JSON.stringify(data.path)}（${data.bytes} 字节）。`;
   if (data.tabs) {
     if (!data.tabs.length) return '没有可用的 HTTP(S) 标签页。';
     return data.tabs.map(({ tab, active, title, url }) =>
@@ -108,6 +109,11 @@ function parse(args, id) {
     params.limit = Number(params.limit);
   }
   if (action === 'snapshot') params.interactive ??= false;
+  if (action === 'screenshot') {
+    if (rest.length !== 1 || !/\.(png|jpe?g)$/i.test(rest[0])) return;
+    params.format = /\.png$/i.test(rest[0]) ? 'png' : 'jpeg';
+    return validRequest(req) ? { request: req, output: rest[0] } : undefined;
+  }
   const keys = action === 'open' ? ['url'] : action === 'fill' ? ['ref', 'text']
     : action === 'select' ? ['ref', 'option']
     : ['click', 'check', 'uncheck'].includes(action) ? ['ref']
@@ -117,7 +123,7 @@ function parse(args, id) {
     if (Object.hasOwn(params, key)) return;
     params[key] = rest[i];
   }
-  return validRequest(req) ? req : undefined;
+  return validRequest(req) ? { request: req } : undefined;
 }
 
 // Replace the local positional argument with source only after validating the target and options.
@@ -136,21 +142,38 @@ function loadScript(params) {
   }
 }
 
+function saveScreenshot(response, output, format) {
+  const { tab, image } = response.data;
+  const bytes = Buffer.from(image, 'base64');
+  const fd = openSync(output, 'wx', 0o600);
+  try {
+    try { writeFileSync(fd, bytes); } finally { closeSync(fd); }
+  } catch (error) {
+    unlinkSync(output);
+    throw error;
+  }
+  return { ...response, data: { tab, path: output, format, bytes: bytes.length } };
+}
+
 const args = process.argv.slice(2);
 const flag = args.indexOf('--json');
 const json = flag >= 0 && (!args.includes('--') || flag < args.indexOf('--'));
 if (json) args.splice(flag, 1);
 const id = randomUUID();
-let request;
-try { request = parse(args, id); } catch { /* Never echo invalid arguments. */ }
+let request, output;
+try { ({ request, output } = parse(args, id) ?? {}); } catch { /* Never echo invalid arguments. */ }
 let fileError;
 if (request?.action === 'run') {
   try { fileError = loadScript(request.params); } catch { fileError = 'SCRIPT_FILE_ERROR'; }
 }
-const response = !request ? failure(id, 'INVALID_REQUEST')
+let response = !request ? failure(id, 'INVALID_REQUEST')
   : fileError ? failure(id, fileError)
   : Buffer.byteLength(JSON.stringify(request)) > MAX_BYTES ? failure(id, 'TOO_LARGE')
   : await send(request);
+if (response.ok && request.action === 'screenshot') {
+  try { response = saveScreenshot(response, output, request.params.format); }
+  catch { response = failure(id, 'SCREENSHOT_FILE_ERROR'); }
+}
 
 if (json) console.log(JSON.stringify(response));
 else if (response.ok) console.log(markdown(response.data, request.params));

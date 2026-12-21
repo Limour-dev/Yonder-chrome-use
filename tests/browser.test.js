@@ -156,6 +156,120 @@ test('lost renderer reply after click is ambiguous and is never replayed', async
   assert.equal(count, 1);
 });
 
+const shot = { ...read, action: 'screenshot', params: { format: 'png' } };
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+function camera() {
+  const browser = pages(assert.fail);
+  const calls = [];
+  const tab = { id: 1, url: 'https://example.org/', active: false };
+  browser.tabs.get = async () => tab;
+  let documentId = 'doc';
+  browser.scripting.executeScript = async ({ target, func, world }) => {
+    assert.deepEqual(target, { tabId: 1 });
+    assert.equal(world, 'ISOLATED');
+    return [{ documentId, result: runInNewContext(`(${func})()`, { location: { href: tab.url } }) }];
+  };
+  browser.debugger = {
+    async attach(...args) { calls.push(['attach', ...args]); },
+    async sendCommand(...args) { calls.push(['capture', ...args]); return { data: png }; },
+    async detach(...args) { calls.push(['detach', ...args]); },
+  };
+  return { browser, tab, calls, navigate() { documentId = 'new'; } };
+}
+
+test('active screenshot uses only the target window, drops switch races and never falls back to debugger', async () => {
+  for (const phase of ['success', 'switch', 'moved', 'denied', 'failed', 'inactive']) {
+    const { browser, calls, tab } = camera();
+    tab.active = true;
+    tab.windowId = 42;
+    const listeners = new Map();
+    for (const event of ['onActivated', 'onDetached']) {
+      browser.tabs[event] = {
+        addListener(fn) { listeners.set(event, fn); },
+        removeListener(fn) { if (listeners.get(event) === fn) listeners.delete(event); },
+      };
+    }
+    if (phase !== 'denied') {
+      const allowed = [...origins, '<all_urls>'];
+      browser.runtime.getManifest = () => ({ host_permissions: allowed });
+      browser.permissions.contains = async query => query.origins === allowed;
+    }
+    let captured;
+    browser.tabs.captureVisibleTab = async (...args) => {
+      captured = args;
+      listeners.get('onActivated')({ windowId: 43, tabId: 7 });
+      if (phase === 'switch') {
+        listeners.get('onActivated')({ windowId: 42, tabId: 7 });
+        listeners.get('onActivated')({ windowId: 42, tabId: 1 });
+      }
+      if (phase === 'moved') listeners.get('onDetached')(1);
+      if (phase === 'inactive') tab.active = false;
+      if (phase === 'failed') throw Error('private');
+      return 'data:image/png;base64,' + png;
+    };
+    const result = await handle(shot, browser);
+    assert.deepEqual(calls, []);
+    assert.equal(listeners.size, 0);
+    assert.deepEqual(captured, phase === 'denied' ? undefined : [42, { format: 'png' }]);
+    if (phase === 'success') assert.deepEqual(result.data, { tab: 1, image: png });
+    else assert.equal(result.error.code, phase === 'denied' ? 'SCREENSHOT_DISABLED' : 'SCREENSHOT_FAILED');
+  }
+});
+
+test('screenshot targets only the specified tab and checks site access before attaching', async () => {
+  const { browser, calls } = camera();
+  const target = { tabId: 1 };
+  assert.deepEqual((await handle(shot, browser)).data, { tab: 1, image: png });
+  assert.deepEqual(calls, [
+    ['attach', target, '1.3'],
+    ['capture', target, 'Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false }],
+    ['detach', target],
+  ]);
+  browser.permissions.contains = async () => false;
+  assert.equal((await handle(shot, browser)).error.code, 'PERMISSION_DENIED');
+  assert.equal(calls.length, 3);
+  assert.equal((await handle(shot, pages(assert.fail))).error.code, 'BACKGROUND_CAPTURE_DISABLED');
+});
+
+test('screenshot drops changed, invalid and oversized frames and never detaches a failed attach', async () => {
+  for (const phase of ['attach', 'navigate', 'reload', 'capture', 'invalid', 'oversize']) {
+    const { browser, tab, calls, navigate } = camera();
+    if (phase === 'attach') browser.debugger.attach = async () => { throw Error('private'); };
+    if (phase === 'navigate') browser.debugger.attach = async () => { tab.pendingUrl = 'https://example.org/new'; };
+    browser.debugger.sendCommand = async () => {
+      calls.push(['capture']);
+      if (phase === 'reload') navigate();
+      if (phase === 'capture') throw Error('private');
+      if (phase === 'invalid') return { data: 'private' };
+      if (phase === 'oversize') return { data: 'x'.repeat(MAX_BYTES + 1) };
+      return { data: png };
+    };
+    const result = await handle(shot, browser);
+    assert.equal(result.error.code, phase === 'oversize' ? 'TOO_LARGE' : 'SCREENSHOT_FAILED');
+    assert.doesNotMatch(JSON.stringify(result), /private|iVBOR/);
+    assert.deepEqual(calls.map(([op]) => op), phase === 'attach' ? []
+      : phase === 'navigate' ? ['detach'] : ['attach', 'capture', 'detach']);
+  }
+});
+
+test('screenshot detaches on stalled capture or late attach without overlapping a newer session', async () => {
+  for (const lateAttach of [false, true]) {
+    const { browser, calls } = camera();
+    const gate = Promise.withResolvers();
+    const detached = Promise.withResolvers();
+    browser.debugger[lateAttach ? 'attach' : 'sendCommand'] = () => gate.promise;
+    browser.debugger.detach = () => detached.resolve();
+    assert.equal((await handle({ ...shot, timeoutMs: 40 }, browser)).error.code, 'TIMEOUT');
+    if (lateAttach) {
+      assert.equal((await handle(shot, browser)).error.code, 'BUSY');
+      gate.resolve();
+    }
+    await detached.promise;
+    assert.equal(calls.length, lateAttach ? 0 : 1);
+  }
+});
+
 const run = { ...read, action: 'run', params: { code: 'return 1;' } };
 
 test('run pins an async script to the main document and keeps results inside data.result', async () => {
