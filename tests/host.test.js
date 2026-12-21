@@ -75,6 +75,35 @@ async function waitFor(check) {
   assert.fail(`Timed out: ${check}`);
 }
 
+test('registration resolves the per-user Chrome location and socket byte budget for each platform', t => {
+  const { home, skill } = sandbox(t);
+  const scripts = join(skill, 'scripts');
+  function register(platform, userHome) {
+    // Only emulate platform selection, not kernel locking or socket behavior.
+    const script = `Object.defineProperty(process, 'platform', { value: '${platform}' }); await import('./register.js');`;
+    return spawnSync(process.execPath, ['--input-type=module', '-e', script, 'register.js', extension], {
+      env: { HOME: userHome, CHROME_CONFIG_HOME: join(home, 'custom'), XDG_CONFIG_HOME: join(home, 'xdg') },
+      cwd: scripts, timeout: 3000, encoding: 'utf8',
+    });
+  }
+  const userHome = join(home, "Mac user's 目录");
+  const file = 'NativeMessagingHosts/com.yonder.chrome.json';
+  const mac = join(userHome, 'Library/Application Support/Google/Chrome', file);
+  const linux = join(home, 'custom/google-chrome', file);
+  assert.equal(register('darwin', userHome).status, 0);
+  const manifest = JSON.parse(readFileSync(mac, 'utf8'));
+  assert.equal(manifest.path, join(userHome, '.ycu/chrome-host'));
+  assert.deepEqual(manifest.allowed_origins, [origin]);
+  assert.equal(existsSync(linux), false);
+  const boundary = userHome + 'x'.repeat(103 - Buffer.byteLength(join(userHome, '.ycu/chrome.sock')));
+  assert.equal(register('darwin', boundary).status, 0);
+  assert.match(register('darwin', boundary + 'x').stderr, /Unix socket path too long/);
+  assert.equal(register('linux', boundary + 'xxxx').status, 0);
+  assert.equal(existsSync(linux), true);
+  assert.match(register('linux', boundary + 'xxxxx').stderr, /Unix socket path too long/);
+  assert.equal(register('win32', userHome).status, 2);
+});
+
 test('standalone skill pins origin and executable; CLI and host route worker results out of order', async t => {
   const { home, skill, directory, socket, start, register, cli } = sandbox(t);
   const assets = join(skill, 'assets/extension');
@@ -85,7 +114,8 @@ test('standalone skill pins origin and executable; CLI and host route worker res
   const { handle } = await import(join(assets, 'browser.js'));
   assert.equal(register('*').status, 2);
   assert.equal(register(extension).status, 0);
-  const path = join(home, '.config/google-chrome/NativeMessagingHosts/com.yonder.chrome.json');
+  const chrome = process.platform === 'darwin' ? 'Library/Application Support/Google/Chrome' : '.config/google-chrome';
+  const path = join(home, chrome, 'NativeMessagingHosts/com.yonder.chrome.json');
   const manifest = JSON.parse(readFileSync(path, 'utf8'));
   assert.deepEqual(manifest.allowed_origins, [origin]);
   assert.equal(manifest.type, 'stdio');
@@ -319,6 +349,34 @@ test('malformed native framing closes the port and releases the socket', async t
   assert.equal(await host.exited, 1);
   assert.equal(existsSync(socket), false);
 });
+
+test('macOS startup lock excludes a second host and releases on process death',
+  { skip: process.platform !== 'darwin', timeout: 10000 }, async t => {
+    const { start, directory, socket } = sandbox(t);
+    mkdirSync(directory, { mode: 0o700 });
+    const lock = join(directory, 'startup.lock');
+    symlinkSync('missing', lock);
+    assert.equal(await start().exited, 1);
+    assert.ok(lstatSync(lock).isSymbolicLink());
+    unlinkSync(lock);
+    const holder = start(process.execPath, ['-e', `
+      const fs = require('node:fs');
+      fs.openSync(process.argv[1], fs.constants.O_CREAT | fs.constants.O_RDWR | 0x20, 0o600);
+      process.stderr.write('locked');
+      process.stdin.resume();
+    `, lock]);
+    await once(holder.stderr, 'data');
+    assert.equal(await start().exited, 1);
+    assert.equal(existsSync(socket), false);
+    holder.kill('SIGKILL');
+    await holder.exited;
+    const host = start();
+    await waitFor(() => existsSync(socket));
+    host.stdin.end();
+    assert.equal(await host.exited, 0);
+    assert.equal(existsSync(socket), false);
+    assert.equal(lstatSync(lock).mode & 0o777, 0o600);
+  });
 
 test('live socket survives competing host, stale socket is reclaimed, replacement survives exit', async t => {
   const { start, socket } = sandbox(t);

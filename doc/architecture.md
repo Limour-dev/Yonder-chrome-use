@@ -25,7 +25,7 @@
 ## 一次性设置
 
 1. 用户在系统 Chrome 加载 Skill 内的 `assets/extension/`，记录扩展 ID，并一次授予 HTTP、HTTPS 全站访问权限。站点访问设置须允许所有网站；Chrome 管理策略和用户后续撤权仍有效。
-2. 将 Native Host 清单注册到当前用户的 Chrome 配置目录。Linux Google Chrome 默认位置为 `~/.config/google-chrome/NativeMessagingHosts/com.yonder.chrome.json`。`name` 为 `com.yonder.chrome`，`type` 为 `stdio`，`path` 指向可执行的绝对启动路径，`allowed_origins` 仅含 `chrome-extension://<扩展ID>/`。不使用通配符。扩展 ID 或安装路径改变后需更新清单。
+2. 将 Native Host 清单注册到当前用户的 Chrome 配置目录。Linux Google Chrome 默认位置为 `~/.config/google-chrome/NativeMessagingHosts/com.yonder.chrome.json`，macOS 使用 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.yonder.chrome.json`。`name` 为 `com.yonder.chrome`，`type` 为 `stdio`，`path` 指向可执行的绝对启动路径，`allowed_origins` 仅含 `chrome-extension://<扩展ID>/`。不使用通配符。扩展 ID 或安装路径改变后需更新清单。
 3. 确保 Chrome 从桌面启动时也能找到 Node。注册时解析 Node 绝对路径，不能依赖交互式 shell 的版本管理器。Host 注册与安装浏览器是两件事。首次注册后重载扩展，检查 `ycu status`。
 4. 将 `ycu` 和 Skill 提供给本地 Agent。之后正常使用不需要点击插件。Chrome 未运行时返回 `NOT_CONNECTED`，不代为开启。
 
@@ -58,6 +58,7 @@
 ## 信任边界
 
 - `~/.ycu/` 权限 `0700`，`chrome.sock` 权限 `0600`。只接受本机同一系统用户。发现已有 Socket 先探测；不得删除活跃实例、符号链接或非本用户文件。退出只清理自己创建的 Socket。
+- Socket 路径按 UTF-8 字节计，Linux 最长 107 字节，macOS 最长 103 字节。启动时串行探测和发布：Linux 仍用抽象 Unix Socket 锁，macOS 用 Darwin `O_EXLOCK` 非阻塞锁定 `~/.ycu/startup.lock`（0600）。锁随描述符关闭或进程退出释放，macOS 保留空锁文件，不以文件存在判断连接状态。
 - Native Messaging 的来源限制保护扩展到 Host 的连接，不能隔离同一用户下的不同程序。无公网入口、无网页到本机命令的桥接，不启用 `externally_connectable`。
 - 网页内容和脚本结果均为不可信数据。除显式 `run` 外只处理固定动作，不提供 Shell 或原始协议透传。`run` 与网站共享 JS 环境，可访问页面可见的登录数据并发起操作，不经过快照的敏感字段过滤。只使用可信本地脚本，不拼接网页提供的代码；处理验证码的脚本也由 Agent 按用户授权在本地编写。Worker 仅将解析后的 JSON 放入 `data.result`，不转发页面提供的协议字段或异常文本。
 - 目标只接受 HTTP(S)；受保护页面返回明确错误。日志不保存源码、正文、输入值、令牌或截图。

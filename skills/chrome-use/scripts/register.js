@@ -4,8 +4,8 @@ import { checkDirectory } from './ipc.js';
 import { launcher, launcherText, manifestPath, name } from './installation.js';
 
 const [id, ...extra] = process.argv.slice(2);
-if (process.platform !== 'linux' || !/^[a-p]{32}$/.test(id) || extra.length) {
-  console.error('用法（Linux）：node scripts/register.js <32 位 Chrome 扩展 ID>');
+if (!['linux', 'darwin'].includes(process.platform) || !/^[a-p]{32}$/.test(id) || extra.length) {
+  console.error('用法（Linux / macOS）：node scripts/register.js <32 位 Chrome 扩展 ID>');
   process.exit(2);
 }
 

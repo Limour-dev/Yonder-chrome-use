@@ -65,6 +65,8 @@ O1–O4 回归：`node --test` 通过 62 项；启用隔离 Chrome 后共通过 
 
 - [x] **S1 稳定命令契约。** 确认 Linux 1.0.0 的[稳定范围、旧版兼容和升级流程](protocol.md#稳定范围与兼容性)。补测 CLI 参数和字面量、JSON、退出码、截止时间、27 个传输错误码和写操作失联，收紧普通 `read` 的响应长度。隔离 Linux Chrome 159 回归通过 97 项（含 15 项浏览器测试），跳过未启用可选权限的后台截图和 `run`。
 - [ ] **S2 macOS 支持（低优先级）。** 适配当前用户的 Chrome Native Host 注册路径、启动器和本地 IPC，替换仅 Linux 支持的启动锁。在 macOS 验证 `status`、`tabs` 和断连清理，保留 Linux 行为，不引入网络服务。
+  - 已适配 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`、绝对路径启动器、103 字节 Socket 路径上限及 Darwin `O_EXLOCK` 启动锁。Linux 保留原启动锁。Linux `node --test` 通过 83 项，跳过 17 项浏览器测试和 1 项 Darwin 锁测试；模拟两平台路径选择和长度边界，隔离 Chrome 159 复核 `status` 和 `doctor`。
+  - 待 macOS 实机：运行 `node --test` 验证启动锁、竞争和清理；在独立测试用户中注册并加载扩展，核对 `ycu doctor`、`ycu status`、`ycu tabs` 和实际页面；完整退出 Chrome 后确认 `chrome.sock` 消失、`status` 报 `NOT_CONNECTED`，重开后复查连接。
 
 ## 目录
 

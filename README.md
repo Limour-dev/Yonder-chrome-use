@@ -7,6 +7,8 @@
 
 支持查看标签页、后台打开网页、读取正文和差异、等待内容、按快照引用填写、勾选、选择下拉选项和点击，滚动、返回、刷新、关闭后台页、[后台截图](#后台截图)、[在页面执行 JS 文件](#在页面执行-js-文件)，以及组合这些能力[绕过验证码和页面验证](#验证码与页面验证)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
 
+macOS 适配待实机验收。试用步骤与 Linux 相同，注册脚本使用当前用户的 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`，启动器和 Socket 仍在 `~/.ycu/`。见[平台验收记录](doc/development.md#后续开发清单)。
+
 ### 安装到 Codex
 
 在使用 Codex 的项目根目录执行：

@@ -1,7 +1,7 @@
 ---
 name: chrome-use
 description: 当用户需要在本机 Chrome 中查看标签页、后台打开网页、截图、读取正文、站内检索、填写表单或核实操作结果时使用；遇到验证码或页面验证时结合截图和页面 JS 绕过。也可指导首次连接。
-compatibility: Linux、Node.js 22+、Google Chrome 普通 Profile。首次连接需要用户加载随附扩展并注册 Native Host。
+compatibility: Linux（macOS 适配待实机验收）、Node.js 22+、Google Chrome 普通 Profile。首次连接需要用户加载随附扩展并注册 Native Host。
 license: 见 LICENSE
 ---
 
