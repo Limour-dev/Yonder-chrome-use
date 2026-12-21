@@ -1,6 +1,6 @@
 # Yonder Chrome · 开发设计
 
-状态：v0.1 设计草案，尚未实现。本文中的 `ycu` 命令与输出是开发契约，不是安装说明。
+状态：已实现 Linux 版 `status` 和 `tabs`（[安装说明](../README.md)）。其余命令与示例仍是开发契约。
 
 目标：让本地 Yonder Agent 通过命令行读写用户正在使用的 Chrome。人看渲染后的网页，Agent 看带元素引用的 Markdown。两者操作同一份页面，不复制登录状态。
 

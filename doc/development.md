@@ -1,6 +1,6 @@
 # 开发顺序与验收
 
-[返回索引](README.md) · 先验证真实 Chrome 的通信，再实现页面语义。以下均为待开发事项。
+[返回索引](README.md) · 先验证真实 Chrome 的通信，再实现页面语义。运行 `node --test` 检查协议、CLI、Host 及模拟的扩展 API。
 
 ## 计划目录
 
@@ -29,10 +29,13 @@ Node 和 MV3 Worker 使用 ESM。按需注入的 Content Script 不直接假定�
 
 ## P0：先让 `ycu tabs` 真正工作
 
-- [ ] 确定 Linux Host 启动路径、扩展 ID 和清单注册步骤。只注册 Host，不安装、不启动 Chrome。
-- [ ] 用 Node 内置测试覆盖协议拆包、粘包、中文及 emoji 字节长度、畸形长度、断线、重复 ID 和乱序响应。
-- [ ] 实现 `status`、`tabs` 的完整往返；比较 CLI 报告与用户浏览器里实际打开的标签页。
-- [ ] 检查 Socket 权限、竞争实例、陈旧文件清理；关闭 Chrome 后不残留监听服务，重开后自动恢复。若 Chrome 启用了后台运行，按 Native Port 实际断开验收。
+- [x] 确定 Linux Host 启动路径、扩展 ID 和清单注册步骤。只注册 Host，不安装、不启动 Chrome。
+- [x] 用 Node 内置测试覆盖协议拆包、粘包、中文及 emoji 字节长度、畸形长度、断线、重复 ID 和乱序响应。
+- [x] 实现 `status`、`tabs` 的完整往返；比较 CLI 报告与隔离测试浏览器里实际打开的标签页。
+- [x] 检查 Socket 权限、竞争实例、陈旧文件清理、Native Port 断开后退出和 Host 重连。
+- [ ] 按[安装说明](../README.md)持久加载扩展，确认完整退出并重开 Chrome 后无需点击扩展即可再次执行 `ycu status --json`。若 Chrome 启用了后台运行，按 Native Port 实际断开验收。
+
+已用隔离的 Linux Google Chrome 159 临时加载扩展，核对空列表、两个本地 HTTP 标签页、中文及 emoji 标题、活动页与 URL 脱敏。终止测试 Host 后扩展自动重连，关闭 Chrome 后 Socket 消失。临时加载的扩展不随 Profile 重启保留。
 
 **通过标准：**无需启动 `serve`、点击扩展或切换前台页；CLI 能识别扩展未连接、权限不足与确实没有网页三种情况。
 

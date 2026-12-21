@@ -27,7 +27,9 @@
 3. 确保 Chrome 从桌面启动时也能找到 Node。注册时解析 Node 绝对路径，不能依赖交互式 shell 的版本管理器。Host 注册与安装浏览器是两件事。首次注册后重载扩展，检查 `ycu status --json`。
 4. 将 `ycu` 和 Skill 提供给本地 Agent。之后正常使用不需要点击插件。Chrome 未运行时返回 `NOT_CONNECTED`，不代为开启。
 
-### MV3 清单草案
+### MV3 清单（后续页面操作阶段草案）
+
+当前 [P0 清单](../extension/manifest.json) 只申请 `nativeMessaging` 和 HTTP(S) 站点访问，禁止隐身模式。站点权限已允许读取对应标签页的标题和 URL，不额外申请 `tabs`、`scripting` 或 `storage`。
 
 ```json
 {

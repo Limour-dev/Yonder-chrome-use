@@ -1,0 +1,183 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createConnection } from 'node:net';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { nativeDecoder, nativeFrame } from '../src/protocol.js';
+import { handle } from '../extension/browser.js';
+
+const extension = 'abcd'.repeat(8);
+const origin = `chrome-extension://${extension}/`;
+
+function sandbox(t) {
+  const home = mkdtempSync('/tmp/ycu-');
+  const env = { HOME: home, PATH: '/nonexistent' };
+  const directory = join(home, '.ycu');
+  const socket = join(directory, 'chrome.sock');
+  const children = new Set();
+  t.after(async () => {
+    for (const child of children) {
+      child.kill('SIGKILL');
+      await child.exited;
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
+  function start(exe = process.execPath, args = ['src/host.js']) {
+    const child = spawn(exe, args, { env });
+    children.add(child);
+    child.exited = once(child, 'close').then(([code]) => {
+      children.delete(child);
+      return code;
+    });
+    child.frames = [];
+    child.stdout.on('data', nativeDecoder(frame => child.frames.push(frame)));
+    return child;
+  }
+  function run(...args) {
+    return spawnSync(process.execPath, args, { env, encoding: 'utf8', timeout: 3000 });
+  }
+  async function cli(...args) {
+    const child = spawn(process.execPath, ['src/cli.js', ...args], { env, timeout: 4000 });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    let out = '';
+    let err = '';
+    child.stdout.on('data', b => { out += b; });
+    child.stderr.on('data', b => { err += b; });
+    const [code] = await once(child, 'close');
+    return { code, out, err };
+  }
+  async function call(id, timeoutMs = 2000) {
+    const client = createConnection(socket);
+    client.setEncoding('utf8');
+    client.write(JSON.stringify({ v: 1, id, action: 'tabs', params: {}, timeoutMs }) + '\n');
+    let text = '';
+    for await (const chunk of client) text += chunk;
+    return JSON.parse(text);
+  }
+  return { home, directory, socket, start, run, cli, call };
+}
+
+async function waitFor(check) {
+  for (let i = 0; i < 300; i++) {
+    if (check()) return;
+    await delay(10);
+  }
+  assert.fail(`Timed out: ${check}`);
+}
+
+test('registration pins origin and executable; real CLI and host route worker results out of order', async t => {
+  const { home, directory, socket, start, run, cli } = sandbox(t);
+  assert.equal(run('native/register.js', '*').status, 2);
+  assert.equal(run('native/register.js', extension).status, 0);
+  const path = join(home, '.config/google-chrome/NativeMessagingHosts/com.yonder.chrome.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  assert.deepEqual(manifest.allowed_origins, [origin]);
+  assert.equal(manifest.type, 'stdio');
+  assert.equal((await start(manifest.path, ['wrong']).exited), 1);
+  const host = start(manifest.path, [origin]);
+  await waitFor(() => existsSync(socket));
+  assert.equal(lstatSync(directory).mode & 0o777, 0o700);
+  assert.equal(lstatSync(socket).mode & 0o777, 0o600);
+  const status = cli('status', '--json');
+  const tabs = cli('tabs');
+  await waitFor(() => host.frames.length === 2);
+  const api = {
+    runtime: { getManifest: () => ({ version: '1.0', host_permissions: ['https://*/*'] }) },
+    permissions: { contains: async () => true },
+    tabs: { query: async () => [{ id: 7, active: true, title: '你好\n🌎', url: 'https://example.org/?token=secret' }] },
+  };
+  const frames = [];
+  for (const req of [...host.frames].reverse()) frames.push(nativeFrame(await handle(req, api)));
+  host.stdin.write(Buffer.concat(frames));
+  const result = await status;
+  assert.equal(result.code, 0);
+  assert.equal(result.err, '');
+  assert.deepEqual(JSON.parse(result.out).data, { extensionVersion: '1.0', siteAccess: true });
+  assert.deepEqual(await tabs, { code: 0, err: '', out: '* 7 "你好\\n🌎" https://example.org/\n' });
+  host.stdin.end();
+  assert.equal(await host.exited, 0);
+  assert.equal(host.frames.length, 2);
+  assert.equal(existsSync(socket), false);
+});
+
+test('CLI errors return one JSON object, correct exit code and no implicit launch', async t => {
+  const { cli, directory } = sandbox(t);
+  for (const [args, code, error] of [[['status'], 1, 'NOT_CONNECTED'], [['tabs', '--tab', '1'], 2, 'INVALID_REQUEST'],
+    [['eval'], 2, 'INVALID_REQUEST'], [['tabs', '--json'], 2, 'INVALID_REQUEST']]) {
+    const result = await cli(...args, '--json');
+    assert.equal(result.code, code);
+    assert.equal(result.err, '');
+    assert.equal(JSON.parse(result.out).error.code, error);
+  }
+  assert.equal(existsSync(directory), false);
+});
+
+test('duplicate IDs, invalid responses, timeouts, late replies and native EOF do not replay requests', async t => {
+  const { start, socket, call } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const first = call('same');
+  await waitFor(() => host.frames.length === 1);
+  assert.equal((await call('same')).error.code, 'INVALID_REQUEST');
+  host.stdin.write(nativeFrame({ v: 1, id: 'same', ok: true, data: { tabs: 4 } }));
+  assert.equal((await first).error.code, 'INVALID_RESPONSE');
+  assert.equal((await call('late', 50)).error.code, 'TIMEOUT');
+  host.stdin.write(nativeFrame({ v: 1, id: 'late', ok: true, data: { tabs: [] } }));
+  assert.equal((await call('late')).error.code, 'INVALID_REQUEST');
+  const waiting = call('pending');
+  await waitFor(() => host.frames.length === 3);
+  host.stdin.end();
+  assert.equal((await waiting).error.code, 'NOT_CONNECTED');
+  assert.equal(await host.exited, 0);
+  assert.deepEqual(host.frames.map(req => req.id), ['same', 'late', 'pending']);
+});
+
+test('malformed native framing closes the port and releases the socket', async t => {
+  const { start, socket } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  host.stdin.write(Buffer.alloc(4, 255));
+  assert.equal(await host.exited, 1);
+  assert.equal(existsSync(socket), false);
+});
+
+test('live socket survives competing host, stale socket is reclaimed, replacement survives exit', async t => {
+  const { start, socket } = sandbox(t);
+  const first = start();
+  await waitFor(() => existsSync(socket));
+  const original = lstatSync(socket);
+  assert.equal(await start().exited, 1);
+  assert.equal(lstatSync(socket).ino, original.ino);
+  first.kill('SIGKILL');
+  await first.exited;
+  assert.ok(lstatSync(socket).isSocket());
+  const second = start();
+  await waitFor(() => {
+    const current = lstatSync(socket, { throwIfNoEntry: false });
+    return current && current.ctimeMs !== original.ctimeMs;
+  });
+  unlinkSync(socket);
+  writeFileSync(socket, 'replacement');
+  second.stdin.end();
+  assert.equal(await second.exited, 0);
+  assert.equal(readFileSync(socket, 'utf8'), 'replacement');
+});
+
+test('unsafe directories, symlinks and non-socket files are not removed', async t => {
+  const { start, directory, socket } = sandbox(t);
+  mkdirSync(directory);
+  chmodSync(directory, 0o755);
+  assert.equal(await start().exited, 1);
+  chmodSync(directory, 0o700);
+  symlinkSync('missing-target', socket);
+  assert.equal(await start().exited, 1);
+  assert.ok(lstatSync(socket).isSymbolicLink());
+  unlinkSync(socket);
+  writeFileSync(socket, 'keep');
+  assert.equal(await start().exited, 1);
+  assert.equal(readFileSync(socket, 'utf8'), 'keep');
+});
