@@ -1,0 +1,9 @@
+[Unit]
+Description=Check Yonder-chrome-use development every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

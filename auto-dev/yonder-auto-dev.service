@@ -1,0 +1,8 @@
+[Unit]
+Description=Start a new Pi Web session when Yonder-chrome-use is idle
+
+[Service]
+Type=oneshot
+WorkingDirectory=%Y
+ExecStart=/usr/bin/python3 -I %Y/check.py
+TimeoutStartSec=2min
