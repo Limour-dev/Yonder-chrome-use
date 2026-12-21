@@ -44,7 +44,7 @@ CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JS
 
 ## 后台搜索
 
-升级时同步更新整个 Skill，在 `chrome://extensions` 重新加载扩展以重启 Host，执行 `ycu status` 确认扩展版本为 `0.11.0`。旧 Host 或扩展会拒绝带新截止时间字段的请求。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级时同步更新整个 Skill，在 `chrome://extensions` 重新加载扩展以重启 Host，执行 `ycu status` 确认扩展版本为 `0.12.0`。旧 Host 或扩展会拒绝带新截止时间字段的请求。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search --wait --timeout 15s
@@ -99,6 +99,7 @@ ycu snapshot --tab 42 --scope '#results' -i
 - `find --text` 返回命中行和前后各 N 行（默认 0，最多 50），合并重叠部分。它与 `wait` 都保留引用和差异基线。`--gone` 检查加载完成后文字是否已不存在，不要求先出现。
 - 查控件时可只给角色或名称。名称默认匹配子串，加 `--exact` 匹配全名。`wait` 等到出现即可；`find` 列出匹配控件，不自动点击。同名项可用 `snapshot --scope` 查看所在区域，去掉 `-i` 可同时看正文。
 - `--url-path` 精确匹配已提交的路径，忽略查询参数和片段。`--stable` 从页面加载完成后开始，等主文档可见文本连续采样不变，不比较输入值和子页。文本变化或换文档后重新计时，不延长超时。每条 `wait` 只等一种条件；要确认结果，另用 `--text` 或 `read` 核实。
+- `truncated: true` 表示只返回了部分内容。`DOM_LIMIT` 表示页面过大或嵌套过深，不能据此断定目标不存在；可改用 `ycu snapshot --tab 42 --scope '#results'` 查看较小区域。延长 `--timeout` 不会提高遍历上限。
 - 范围可用 `#id`、`.class` 或 `main` 等[限定标签](doc/semantic-dom.md#精确观察)，必须唯一且可见。控件查找（包括无匹配）和局部快照替换旧引用，下一次 `diff` 返回完整快照。仅操作最近结果中实际列出的引用。
 
 ## 批量只读查询

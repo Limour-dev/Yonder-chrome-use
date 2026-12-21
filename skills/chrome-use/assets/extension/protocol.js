@@ -9,6 +9,7 @@ const messages = {
   NOT_CONNECTED: '未连接到扩展，请检查 Chrome、扩展和 Native Host 注册。',
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',
   TOO_LARGE: '消息超过 900 KiB。',
+  DOM_LIMIT: 'DOM 遍历次数或深度超限，可用 snapshot --scope 缩小范围。',
   SCREENSHOT_DISABLED: '活动页截图需要 <all_urls> 权限，请确认 visible 配置并重新加载扩展；未启用时改用 snapshot/read/run。',
   BACKGROUND_CAPTURE_DISABLED: '目标不是窗口活动页，未配置后台截图权限；未启用时改用 snapshot/read/run 或活动页截图。',
   SCREENSHOT_FAILED: '截图失败，请检查目标页面、活动页状态和截图频率。',

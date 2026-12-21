@@ -25,7 +25,8 @@ function documentWith(data) {
   const probe = params => context.ycu('wait', params, location.href, now + 1000).data;
   const wait = params => probe(params).satisfied;
   const find = params => context.ycu('find', params, location.href, now + 1000).data;
-  return { document: context.document, body, location, events, read, find, probe, wait, expire() { now += 300_000; } };
+  const call = (action, params = {}) => context.ycu(action, params, location.href, now + 1000);
+  return { context, call, document: context.document, body, location, events, read, find, probe, wait, expire() { now += 300_000; } };
 }
 
 test('continuations use frozen text, retry the last response and reject superseded positions', () => {
@@ -93,6 +94,92 @@ function framed(...children) {
     },
   };
 }
+
+test('large snapshots reuse styles and shared labels only within one observation', async t => {
+  const { context, document, call } = documentWith('');
+  let styles = 0, reads = 0, clicks = 0, caption = '详情';
+  const style = context.getComputedStyle;
+  context.getComputedStyle = el => { styles++; return style(el); };
+  const label = framed().contentDocument.body;
+  label.childNodes.push({ nodeType: 3, get data() { reads++; return caption; } });
+  document.getElementById = id => id === 'label' && label;
+  const body = document.body = framed().contentDocument.body;
+  const rows = 1000;
+  for (let i = 0; i < rows; i++) {
+    const row = framed().contentDocument.body;
+    row.localName = 'li';
+    row.closest = () => row;
+    row.childNodes.push({
+      ...framed().contentDocument.body, localName: 'button', ownerDocument: document, parentElement: row,
+      isConnected: true, closest: () => null, getClientRects: () => [{}], click() { clicks++; },
+      matches: selector => selector.split(',').includes('button'), hasAttribute: () => false,
+      getAttribute: key => key === 'aria-labelledby' ? 'label' : null,
+    });
+    body.childNodes.push(row);
+  }
+  const { markdown, snapshotId } = call('snapshot').data;
+  const lines = Array.from({ length: rows }, (_, i) => `@${snapshotId}:e${i + 1} button "详情" click press hover`);
+  assert.equal(markdown, lines.join('\n'));
+  t.diagnostic(`${rows} rows: ${styles} style lookups, ${reads} label reads`);
+  assert.equal(styles, 2 * rows + 2);
+  assert.equal(reads, 1);
+  caption = '确认';
+  assert.equal((await call('click', { ref: `@${snapshotId}:e1` })).error, 'STALE_REF');
+  assert.equal(clicks, 0);
+  assert.match(call('snapshot').data.markdown, /button "确认"/);
+});
+
+test('depth failures preserve the last complete snapshot and cursor, never a negative wait or match', () => {
+  const { document, call, read } = documentWith('前文正文');
+  document.readyState = 'complete';
+  const cursor = read({ limit: 2 }).data.nextCursor;
+  const original = document.body;
+  call('snapshot');
+  for (let i = 0; i < 130; i++) document.body = framed(document.body).contentDocument.body;
+  for (const [action, params] of [
+    ['read', { limit: 2 }], ['snapshot'], ['diff'], ['find', { text: '正文' }], ['find', { role: 'button' }],
+    ['wait', { text: '正文', gone: true }], ['wait', { stableMs: 100 }], ['wait', { role: 'button' }],
+  ]) {
+    const result = call(action, params);
+    assert.equal(result.error, 'DOM_LIMIT', action);
+    assert.equal(result.data, undefined);
+  }
+  document.body = original;
+  assert.equal(call('diff').data.reset, false);
+  assert.equal(read({ cursor }).data.markdown, '正文');
+});
+
+test('subtree text, frame documents and main traversal share one visit budget', () => {
+  const { document, read } = documentWith('');
+  const pre = framed().contentDocument.body;
+  pre.localName = 'pre';
+  pre.childNodes = Array.from({ length: 51000 }, () => ({ nodeType: 3, data: '' }));
+  const child = framed('子页');
+  child.contentDocument.body.childNodes.push(...Array.from({ length: 50000 }, () => ({ nodeType: 3, data: '' })));
+  document.body = framed(pre, child).contentDocument.body;
+  assert.equal(read().data.truncated, false);
+  assert.equal(read({ frames: true }).error, 'DOM_LIMIT');
+  document.body.childNodes.shift();
+  assert.match(read({ frames: true }).data.markdown, /子页/);
+});
+
+test('deadlines interrupt traversal and are checked again before publishing a result', () => {
+  const { document, call, expire } = documentWith('');
+  const body = document.body = framed().contentDocument.body;
+  document.readyState = 'complete';
+  let reads = 0;
+  function slowText() {
+    return { nodeType: 3, get data() { if (++reads === 1) expire(); return '正文'; } };
+  }
+  for (const count of [1, 1000]) {
+    body.childNodes = Array.from({ length: count }, slowText);
+    for (const [action, params] of [['read'], ['snapshot'], ['wait', { stableMs: 100 }]]) {
+      reads = 0;
+      assert.equal(call(action, params).error, 'TIMEOUT');
+      assert.ok(reads > 0 && reads < 128);
+    }
+  }
+});
 
 test('find filters raw lines before truncating and merges overlapping windows without minting refs', () => {
   const { document, find } = documentWith('');

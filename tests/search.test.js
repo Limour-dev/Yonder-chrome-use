@@ -73,6 +73,29 @@ test('real Chrome: open --wait keeps the background tab on timeout; batch isolat
     }
   });
 
+test('real Chrome: DOM limits stop incomplete queries and preserve scoped references for live checks',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => res.end(`<!doctype html>
+      <section id="items"><button onclick="this.textContent='已确认'">确认</button></section>
+      ${'<div>'.repeat(150)}末尾${'</div>'.repeat(150)}`));
+    const { tab } = await cli('open', origin);
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    try {
+      await page('wait', '--role', 'button', '--name', '确认');
+      const scoped = () => page('snapshot', '--scope', '#items');
+      const button = ref(await scoped(), '确认');
+      await assert.rejects(page('snapshot'), /DOM_LIMIT/);
+      await assert.rejects(page('find', '--text', '末尾'), /DOM_LIMIT/);
+      await assert.rejects(page('wait', '--text', '末尾', '--gone'), /DOM_LIMIT/);
+      await assert.rejects(page('wait', '--stable', '100ms'), /DOM_LIMIT/);
+      assert.ok((await page('click', button)).dispatched);
+      await assert.rejects(page('click', button), /STALE_REF/);
+      ref(await scoped(), '已确认');
+    } finally {
+      await page('close');
+    }
+  });
+
 test('real Chrome: press targets the refreshed reference without focusing or submitting the form',
   { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
     const origin = await serve(t, (req, res) => res.end(`<!doctype html>

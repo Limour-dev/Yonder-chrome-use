@@ -1,6 +1,6 @@
 (() => {
   if (typeof globalThis.ycu === 'function') return;
-  const { normalize, visible, hasVisibleControl, text, isInputButton, describe, extract, readingRoot, readChunk, diff } = globalThis.ycuSemantic;
+  const { observe, TraversalError, normalize, hasVisibleControl, isInputButton, describe, extract, readingRoot, readChunk, diff } = globalThis.ycuSemantic;
   let refs = new Map();
   let baseline;
   // Same-document navigations can reuse the URL and the very same nodes.
@@ -24,29 +24,30 @@
     return node.parentElement.closest('tr,li,article,section,form,[role=row],[data-id]') ?? node.parentElement;
   }
 
-  function resolveScope(selector) {
+  function resolveScope(dom, selector) {
     const matches = document.querySelectorAll(selector);
+    dom.check();
     if (matches.length !== 1) return;
     const root = matches[0];
-    if (document.body?.contains(root) && visible(root)
+    if (document.body?.contains(root) && dom.visible(root)
       && !root.parentElement?.closest('select,textarea,iframe,canvas')) return root;
   }
 
-  function snapshot({ interactive, scope: selector, controls, incremental }, deadline) {
-    const root = selector ? resolveScope(selector) : document.body;
+  function snapshot(dom, { interactive, scope: selector, controls, incremental }) {
+    const root = selector ? resolveScope(dom, selector) : document.body;
     if (selector && !root) return { error: 'INVALID_SCOPE' };
     const snapshotId = 's' + Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join('');
     const next = new Map();
-    const contexts = new Map();
+    const contexts = new WeakMap();
     function register(node, info) {
       const ref = `@${snapshotId}:e${next.size + 1}`;
       const scope = context(node);
-      if (!contexts.has(scope)) contexts.set(scope, normalize(text(scope)));
+      if (!contexts.has(scope)) contexts.set(scope, normalize(dom.text(scope)));
       next.set(ref, { node, selector, root, form: node.form, parent: node.parentElement, scope, label: contexts.get(scope),
         key: identity(node, info), choices: info.choices });
       return ref;
     }
-    const result = extract(root, { register, interactive, controls });
+    const result = extract(dom, root, { register, interactive, controls });
     const comparable = !selector && !interactive && !result.truncated;
     const patch = incremental && comparable && baseline?.url === location.href
       ? diff(baseline.markdown, result.markdown) : null;
@@ -58,7 +59,7 @@
       for (const match of (patch ?? result.markdown).matchAll(pattern)) shown.add(match[1]);
       for (const key of next.keys()) if (!shown.has(key)) next.delete(key);
     }
-    if (Date.now() >= deadline) return { error: 'TIMEOUT' };
+    dom.check();
     refs = next;
     baseline = comparable ? { url: location.href, markdown: result.markdown } : undefined;
     const data = { snapshotId, ...result };
@@ -78,7 +79,7 @@
     reading = undefined;
   }
 
-  function read({ limit, cursor, frames }, deadline) {
+  function read(dom, { limit, cursor, frames }) {
     let state;
     if (cursor) {
       if (reading && (reading.url !== location.href || Date.now() >= reading.expires)) clearReading();
@@ -86,9 +87,8 @@
       if (reading?.next !== cursor) return { error: 'STALE_CURSOR' };
       state = reading;
     } else {
-      const result = extract(readingRoot(document), { paged: !!limit, frames });
+      const result = extract(dom, readingRoot(dom, document), { paged: !!limit, frames });
       if (!limit) return { data: result };
-      if (Date.now() >= deadline) return { error: 'TIMEOUT' };
       state = { ...result, url: location.href, limit, offset: 0 };
     }
     const markdown = readChunk(state.markdown, state.offset, state.limit);
@@ -97,6 +97,7 @@
     const nextCursor = more ? 'c' + Array.from(crypto.getRandomValues(new Uint8Array(16)),
       byte => byte.toString(16).padStart(2, '0')).join('') : null;
     const data = { markdown, truncated: more || state.truncated, nextCursor };
+    dom.check();
     clearReading();
     if (more || cursor) {
       reading = { ...state, offset, previous: cursor, next: nextCursor, last: data,
@@ -160,8 +161,12 @@
     for (const [i, event] of events.entries()) {
       // A synchronous listener can navigate or replace the target. Never re-target
       // the rest of a sequence, even if the replacement looks identical.
-      if (i && (refs.get(ref) !== saved || node.parentElement !== parent || !visible(node))) {
-        return { error: 'OUTCOME_UNKNOWN' };
+      if (i) {
+        try {
+          if (refs.get(ref) !== saved || node.parentElement !== parent || !observe(deadline).visible(node)) {
+            return { error: 'OUTCOME_UNKNOWN' };
+          }
+        } catch { return { error: 'OUTCOME_UNKNOWN' }; }
       }
       if (Date.now() >= deadline) return { error: i ? 'OUTCOME_UNKNOWN' : 'TIMEOUT' };
       node.dispatchEvent(event);
@@ -197,16 +202,16 @@
     return { data: { checked } };
   }
 
-  async function perform(action, params, deadline) {
+  function perform(dom, action, params, deadline) {
     const saved = refs.get(params.ref);
-    if (!saved || !visible(saved.node)) return { error: 'STALE_REF' };
+    if (!saved || !dom.visible(saved.node)) return { error: 'STALE_REF' };
     const { node, scope } = saved;
-    if (saved.selector && (resolveScope(saved.selector) !== saved.root || !saved.root.contains(node))) {
+    if (saved.selector && (resolveScope(dom, saved.selector) !== saved.root || !saved.root.contains(node))) {
       return { error: 'STALE_REF' };
     }
-    const info = describe(node);
+    const info = describe(dom, node);
     if (!info || identity(node, info) !== saved.key || node.parentElement !== saved.parent
-      || node.form !== saved.form || context(node) !== scope || normalize(text(scope)) !== saved.label) return { error: 'STALE_REF' };
+      || node.form !== saved.form || context(node) !== scope || normalize(dom.text(scope)) !== saved.label) return { error: 'STALE_REF' };
     if (Date.now() >= deadline) return { error: 'TIMEOUT' };
     if (action === 'scroll') return scrollToTarget(node);
     if (!info.actions.includes(action)) return { error: 'UNSUPPORTED_ACTION' };
@@ -224,12 +229,16 @@
       node.click();
       return { data: { dispatched: true } };
     }
+    return fill(node, params.text);
+  }
+
+  async function fill(node, text) {
     const prototype = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(node, params.text);
+    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(node, text);
     node.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText' }));
     // Give controlled components a turn to reject or replace the value.
     await new Promise(resolve => setTimeout(resolve, 60));
-    if (!node.isConnected || node.ownerDocument !== document || node.value !== params.text) {
+    if (!node.isConnected || node.ownerDocument !== document || node.value !== text) {
       return { error: 'VALUE_MISMATCH' };
     }
     return { data: { matched: true } };
@@ -238,13 +247,22 @@
   globalThis.ycu = (action, params, url, deadline) => {
     if (Date.now() >= deadline) return { error: 'TIMEOUT' };
     if (location.href !== url) return { error: params.cursor ? 'STALE_CURSOR' : 'STALE_REF' };
+    try {
+      return dispatch(observe(deadline), action, params, deadline);
+    } catch (error) {
+      if (error instanceof TraversalError) return { error: error.message };
+      throw error;
+    }
+  };
+
+  function dispatch(dom, action, params, deadline) {
     switch (action) {
-      case 'snapshot': return snapshot(params, deadline);
-      case 'diff': return snapshot({ incremental: true }, deadline);
+      case 'snapshot': return snapshot(dom, params);
+      case 'diff': return snapshot(dom, { incremental: true });
       case 'find': return params.text
-        ? { data: extract(readingRoot(document), { findText: params }) }
-        : snapshot({ interactive: true, controls: params }, deadline);
-      case 'scroll': return params.ref ? perform(action, params, deadline) : scroll(params.direction);
+        ? { data: extract(dom, readingRoot(dom, document), { findText: params }) }
+        : snapshot(dom, { interactive: true, controls: params });
+      case 'scroll': return params.ref ? perform(dom, action, params, deadline) : scroll(params.direction);
       case 'back': {
         // The browser Back button may skip entries created without a user
         // gesture. Traverse exactly one step, only to a known same-origin URL.
@@ -255,22 +273,23 @@
         history.back();
         return { data: { requested: 'back' } };
       }
-      case 'read': return read(params, deadline);
+      case 'read': return read(dom, params);
       case 'wait': {
         const body = document.body;
         if (!body || (params.ready && document.readyState === 'loading')
           || ((params.gone || params.stableMs) && document.readyState !== 'complete')) return { data: { satisfied: false } };
-        if (params.role || params.name) return { data: extract(body, { interactive: true, controls: params }) };
-        const content = normalize(text(body));
+        if (params.role || params.name) return { data: extract(dom, body, { interactive: true, controls: params }) };
+        const content = normalize(dom.text(body));
+        dom.check();
         if (params.stableMs) return sampleText(content, deadline);
-        if (params.ready) return { data: { satisfied: !!content || hasVisibleControl(body) } };
-        const present = content.includes(normalize(params.text));
+        const present = params.ready ? !!content || hasVisibleControl(dom, body) : content.includes(normalize(params.text));
+        dom.check();
         return { data: { satisfied: params.gone ? !present : present } };
       }
       case 'press': case 'hover':
       case 'check': case 'uncheck':
-      case 'click': case 'fill': case 'select': return perform(action, params, deadline);
+      case 'click': case 'fill': case 'select': return perform(dom, action, params, deadline);
       default: return { error: 'INVALID_REQUEST' };
     }
-  };
+  }
 })();

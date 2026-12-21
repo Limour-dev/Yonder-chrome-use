@@ -3,6 +3,7 @@ import { screenshot } from './screenshot.js';
 
 const queues = new Map();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pollDelays = [100, 150, 250, 500];
 
 function describe(tab) {
   if (tab.incognito || !Number.isSafeInteger(tab.id) || tab.id < 0) return null;
@@ -111,6 +112,7 @@ async function run(req, api, start, deadline) {
   const manifest = api.runtime.getManifest();
   const needsComplete = params.gone || params.stableMs;
   let failedProbe, stable;
+  let poll = 0;
   while (Date.now() < deadline) {
     const siteAccess = await api.permissions.contains({ origins: manifest.host_permissions });
     if (Date.now() >= deadline) break;
@@ -206,7 +208,8 @@ async function run(req, api, start, deadline) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     const nextSample = stable ? Math.max(0, stable.since + params.stableMs - Date.now()) : Infinity;
-    await sleep(Math.min(150, remaining, nextSample));
+    const delay = pollDelays[Math.min(poll++, pollDelays.length - 1)];
+    await sleep(Math.min(delay, remaining, nextSample));
   }
   return failure(id, 'TIMEOUT');
 }

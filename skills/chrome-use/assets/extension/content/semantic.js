@@ -6,46 +6,101 @@
   const escape = text => text.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ')
     .replace(/[\\`*_{}[\]<>#|@]/g, '\\$&');
 
-  function hidden(el) {
-    if (el.matches(skip) || (el.parentElement?.matches('details:not([open])')
-      && !el.matches('summary:first-of-type'))) return true;
-    const style = getComputedStyle(el);
-    return style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0'
-      || style.contentVisibility === 'hidden';
+  class TraversalError extends Error {}
+
+  function cached(compute) {
+    const values = new WeakMap();
+    return (node, depth) => {
+      if (!values.has(node)) values.set(node, compute(node, depth));
+      return values.get(node);
+    };
   }
 
-  function visible(el, doc = document) {
-    if (!el.isConnected || el.ownerDocument !== doc || !el.getClientRects().length) return false;
-    for (let parent = el; parent; parent = parent.parentElement) if (hidden(parent)) return false;
-    return true;
+  // One synchronous observation, including its labels, reference contexts and frames.
+  // Never retain these caches across probes or a page event handler.
+  function observe(deadline) {
+    let visits = 0;
+    function check() {
+      if (Date.now() >= deadline) throw new TraversalError('TIMEOUT');
+    }
+    function step(depth = 0) {
+      if (++visits > 100_000 || depth > 128) {
+        check();
+        throw new TraversalError('DOM_LIMIT');
+      }
+      if (visits % 128 === 0) check();
+    }
+    const style = cached(el => getComputedStyle(el));
+    const hidden = cached(el => {
+      if (el.matches(skip) || (el.parentElement?.matches('details:not([open])')
+        && !el.matches('summary:first-of-type'))) return true;
+      const css = style(el);
+      return css.display === 'none' || css.visibility !== 'visible' || css.opacity === '0'
+        || css.contentVisibility === 'hidden';
+    });
+    const rendered = cached(el => !!el.getClientRects().length);
+    function visible(el, doc = document) {
+      if (!el.isConnected || el.ownerDocument !== doc || !rendered(el)) return false;
+      let depth = 0;
+      for (let parent = el; parent; parent = parent.parentElement) {
+        step(depth++);
+        if (hidden(parent)) return false;
+      }
+      return true;
+    }
+
+    // Never expose a form value, including a textarea's initial text child.
+    const subtree = cached((node, depth) => {
+      if (node.nodeType === Node.TEXT_NODE) return node.data;
+      if (node.nodeType !== Node.ELEMENT_NODE || hidden(node) || node.matches(fields) || node.localName === 'iframe') return '';
+      if (node.localName === 'br') return '\n';
+      let content = '';
+      for (const child of node.childNodes) content += text(child, depth + 1);
+      return style(node).display.startsWith('inline') ? content : `\n${content}\n`;
+    });
+    function text(node, depth = 0) {
+      step(depth);
+      return subtree(node, depth);
+    }
+    const name = cached((el, depth = 0) => {
+      let labelled = '';
+      for (const id of normalize(el.getAttribute('aria-labelledby')).split(' ')) {
+        if (!id) continue;
+        step();
+        const label = el.ownerDocument.getElementById(id);
+        if (label) labelled += ' ' + text(label);
+      }
+      return normalize(labelled) || normalize(el.getAttribute('aria-label'))
+        || normalize(Array.from(el.labels ?? [], label => text(label)).join(' ')) || normalize(text(el, depth))
+        || (isInputButton(el) && normalize(el.value))
+        || normalize(el.getAttribute('alt')) || normalize(el.getAttribute('placeholder'))
+        || normalize(el.getAttribute('title'));
+    });
+    return { check, step, style, hidden, rendered, visible, text, name };
   }
 
-  function readingRoot(doc) {
-    return [...doc.querySelectorAll('main,[role=main]')].find(el => visible(el, doc)) ?? doc.body;
+  function readingRoot(dom, doc) {
+    for (const el of doc.querySelectorAll('main,[role=main]')) {
+      dom.step();
+      if (dom.visible(el, doc)) return el;
+    }
+    return doc.body;
   }
 
   // Check the live document, not src: redirects and sandboxing can change
   // what is accessible. Never follow a URL or inject into a child frame.
-  function frameRoot(frame) {
+  function frameRoot(dom, frame) {
+    let doc;
     try {
       if (!frame.clientWidth || !frame.clientHeight) return;
-      const doc = frame.contentDocument;
+      doc = frame.contentDocument;
       const url = doc?.location;
       if (!url || !['http:', 'https:'].includes(url.protocol) || url.origin !== location.origin
         || (url.hostname.replace(/\.$/, '') === 'chrome.google.com' && /^\/webstore(?:\/|$)/.test(url.pathname))
-        || doc.readyState === 'loading' || !doc.body || hidden(doc.documentElement)) return;
-      return readingRoot(doc);
-    } catch { /* An inaccessible child does not invalidate its parent. */ }
-  }
-
-  // Never use a form value, including the initial text child of a textarea,
-  // as ancestor text, a label, or a wait match.
-  function text(node) {
-    if (node.nodeType === Node.TEXT_NODE) return node.data;
-    if (node.nodeType !== Node.ELEMENT_NODE || hidden(node) || node.matches(fields) || node.localName === 'iframe') return '';
-    if (node.localName === 'br') return '\n';
-    const content = Array.from(node.childNodes, text).join('');
-    return getComputedStyle(node).display.startsWith('inline') ? content : `\n${content}\n`;
+        || doc.readyState === 'loading' || !doc.body || dom.hidden(doc.documentElement)) return;
+    } catch { return; } // An inaccessible child does not invalidate its parent.
+    dom.check();
+    return readingRoot(dom, doc);
   }
 
   // Only these native input types display their value as a button caption.
@@ -64,21 +119,13 @@
     if (el.matches('input')) return 'input';
   }
 
-  function hasVisibleControl(root) {
+  function hasVisibleControl(dom, root) {
+    dom.check();
     for (const el of root.querySelectorAll('a[href],button,summary,input,textarea,select,[role]')) {
-      if (role(el) && visible(el)) return true;
+      dom.step();
+      if (role(el) && dom.visible(el)) return true;
     }
     return false;
-  }
-
-  function name(el) {
-    const ids = normalize(el.getAttribute('aria-labelledby')).split(' ');
-    const labelled = ids.map(id => id && el.ownerDocument.getElementById(id)).filter(Boolean);
-    return normalize(labelled.map(text).join(' ')) || normalize(el.getAttribute('aria-label'))
-      || normalize(Array.from(el.labels ?? [], text).join(' ')) || normalize(text(el))
-      || (isInputButton(el) && normalize(el.value))
-      || normalize(el.getAttribute('alt')) || normalize(el.getAttribute('placeholder'))
-      || normalize(el.getAttribute('title'));
   }
 
   function safeDestination(el) {
@@ -91,15 +138,16 @@
   }
 
   // Option labels are snapshot metadata, never part of read/wait or ancestor text.
-  function choicesFor(el, flags) {
+  function choicesFor(dom, el, flags) {
     const choices = new Map();
     if (el.options.length > 500) {
       flags.push('options-omitted');
       return choices;
     }
     for (const option of el.options) {
+      dom.step();
       const group = option.closest('optgroup');
-      if (hidden(option) || (group && hidden(group))) continue;
+      if (dom.hidden(option) || (group && dom.hidden(group))) continue;
       const label = normalize(option.label);
       if (!label) continue;
       const token = `o${option.index + 1}`;
@@ -112,7 +160,7 @@
     return choices;
   }
 
-  function describe(el, withChoices = true) {
+  function describe(dom, el, withChoices = true, depth = 0) {
     const kind = role(el);
     if (!kind) return;
     const flags = [];
@@ -139,7 +187,7 @@
     }
     let choices;
     if (withChoices && el.matches('select') && !el.multiple && !disabled && !readonly) {
-      choices = choicesFor(el, flags);
+      choices = choicesFor(dom, el, flags);
       if (choices.size) actions.push('select');
     }
     if (!disabled && !el.matches('input[type=file],input[type=password]') && safeDestination(el)) {
@@ -147,7 +195,7 @@
         && typeof el.click === 'function' && !choices) actions.push('click');
       actions.push('press', 'hover');
     }
-    return { kind, name: name(el), flags, actions, choices };
+    return { kind, name: dom.name(el, depth), flags, actions, choices };
   }
 
   const maxChars = 120000;
@@ -229,7 +277,7 @@
     };
   }
 
-  function extract(root, { register, interactive, paged, frames, controls, findText } = {}) {
+  function extract(dom, root, { register, interactive, paged, frames, controls, findText } = {}) {
     const wantedName = normalize(controls?.name);
     const filter = findText && contextFilter(findText, emit);
     let satisfied = false;
@@ -258,27 +306,28 @@
       }
       pending = prefix = '';
     }
-    function visit(node, depth = 0) {
+    function visit(node, depth = 0, frameDepth = 0) {
       if (truncated) return;
+      dom.step(depth);
       if (node.nodeType === Node.TEXT_NODE) {
         if (!interactive) pending += node.data;
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || hidden(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || dom.hidden(node)) return;
       if (frames && node.localName === 'iframe') {
         flush();
-        const child = !truncated && depth < 3 && frameCount < 32 && frameRoot(node);
+        const child = !truncated && frameDepth < 3 && frameCount < 32 && frameRoot(dom, node);
         if (!child) return emit('[iframe 未读取]');
         const id = ++frameCount;
         emit(`[iframe ${id}]`);
-        visit(child, depth + 1);
+        visit(child, depth + 1, frameDepth + 1);
         flush();
         emit(`[/iframe ${id}]`);
         return;
       }
-      const info = describe(node, !!register);
+      const info = describe(dom, node, !!register, depth);
       if (info) {
-        if (!node.getClientRects().length) return;
+        if (!dom.rendered(node)) return;
         if (controls) {
           if (controls.role && controls.role !== info.kind) return;
           if (wantedName && !(controls.exact ? info.name === wantedName : info.name.includes(wantedName))) return;
@@ -299,29 +348,31 @@
       if (node.matches('pre')) {
         flush();
         if (filter) {
-          for (const line of text(node).trimEnd().split('\n')) {
+          for (const line of dom.text(node, depth).trimEnd().split('\n')) {
             if (line.trim()) filter(line);
             if (truncated) break;
           }
-        } else if (!interactive) emit('```\n' + text(node).trimEnd().split('\n').map(escape).join('\n') + '\n```');
+        } else if (!interactive) emit('```\n' + dom.text(node, depth).trimEnd().split('\n').map(escape).join('\n') + '\n```');
         return;
       }
-      const block = node.matches('br,hr') || !getComputedStyle(node).display.startsWith('inline');
+      const block = node.matches('br,hr') || !dom.style(node).display.startsWith('inline');
       if (block) flush();
       if (node.matches('h1,h2,h3,h4,h5,h6')) prefix = '#'.repeat(Number(node.localName[1])) + ' ';
       if (node.matches('li')) prefix = '- ';
       if (node.matches('td,th')) prefix = '| ';
       for (const child of node.childNodes) {
-        visit(child, depth);
+        visit(child, depth + 1, frameDepth);
         if (truncated || satisfied) break;
       }
       if (block) flush();
     }
+    dom.check();
     if (root) visit(root);
     flush();
-    if (controls && !register) return { satisfied };
-    return { markdown: lines.join('\n'), truncated };
+    const result = controls && !register ? { satisfied } : { markdown: lines.join('\n'), truncated };
+    dom.check();
+    return result;
   }
 
-  globalThis.ycuSemantic = { normalize, visible, hasVisibleControl, text, isInputButton, describe, extract, readingRoot, readChunk, diff };
+  globalThis.ycuSemantic = { observe, TraversalError, normalize, hasVisibleControl, isInputButton, describe, extract, readingRoot, readChunk, diff };
 })();

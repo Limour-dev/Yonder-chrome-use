@@ -100,6 +100,39 @@ const click = { ...read, action: 'click', params: { ref: '@s7:e1' } };
 
 const wait = { ...read, action: 'wait', params: { ready: true }, timeoutMs: 2000 };
 
+test('wait backs off per request, clipping sleeps to the remaining deadline', async t => {
+  let now = 0;
+  const probes = [], sleeps = [];
+  t.mock.method(Date, 'now', () => now);
+  const timer = setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms) => {
+    if (ms > 500) return timer(fn, ms); // Worker deadline timer.
+    sleeps.push(ms);
+    now += ms;
+    queueMicrotask(fn);
+  });
+  const browser = pages(() => {
+    probes.push(now);
+    return { data: { satisfied: now >= 5250 } };
+  });
+  const result = await handle({ ...wait, timeoutMs: 5150 }, browser);
+  assert.equal(result.error.code, 'TIMEOUT');
+  assert.deepEqual(sleeps, [100, 150, 250, ...Array(9).fill(500), 150]);
+  assert.equal(now, 5150);
+  assert.equal(probes.length, 13); // Fixed 150 ms polling would take 35 probes.
+  assert.equal((await handle(wait, browser)).data.elapsedMs, 100);
+  assert.deepEqual(probes.slice(-2), [5150, 5250]);
+});
+
+test('wait propagates traversal failures without treating partial text as a sample', async () => {
+  for (const params of [{ stableMs: 100 }, { text: 'loading', gone: true }, { role: 'button' }]) {
+    let calls = 0;
+    const browser = pages(() => { calls++; return { error: 'DOM_LIMIT' }; });
+    assert.equal((await handle({ ...wait, params }, browser)).error.code, 'DOM_LIMIT');
+    assert.equal(calls, 1);
+  }
+});
+
 test('path waits only match the exact committed pathname and never inject', async () => {
   const browser = api([]);
   const url = 'https://example.org/results';

@@ -35,7 +35,7 @@
 | I2 | `scroll --tab ID --ref REF` | 按引用滚动，返回目标相对视口的位置；与 `up`、`down` 互斥 |
 | I3 | `hover --tab ID REF` | 派发合成悬浮事件；菜单是否出现另查 |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.11.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.12.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
@@ -48,6 +48,8 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 `wait --stable 500ms` 从主文档加载完成后的首次有效采样开始，比较 `wait --text` 使用的整个 `body` 可见文本（折叠空白，排除输入值和子页，不按输出长度截断）。空文本也可稳定。文本变化、导航、换文档或探测中断时重新计时，成功前复核主文档和标签页。轮询不检测两次采样之间已恢复的变化，也不表示网络空闲或业务完成。
 
 每次 `wait` 只指定一种条件。`--stable` 与 `--timeout` 均用正整数加 `ms` 或 `s`，最大 60000 毫秒。稳定窗口计入同一超时预算；重新计时不延长截止时间，预算不足返回 `TIMEOUT`。
+
+`wait` 立即探测一次，普通未命中后依次休眠 100、150、250、500 毫秒，之后保持 500 毫秒。休眠不超过剩余预算或距下一次稳定窗口确认的时间。每条请求独立计时，每次探测重新读取 DOM。
 
 ### CLI 组合命令
 
@@ -152,6 +154,7 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `BUSY` | Host 繁忙，稍后再查询 |
 | `INVALID_RESPONSE` / `BROWSER_ERROR` | 检查协议版本或浏览器 API 状态 |
 | `INVALID_REQUEST` / `TOO_LARGE` | 修正参数或缩小读取范围 |
+| `DOM_LIMIT` | 单次 DOM 遍历超过 10 万次访问或深度 128；不返回部分结果，改用 `snapshot --scope` 缩小范围 |
 | `SCREENSHOT_DISABLED` | 活动页需要 `visible` 配置并重新加载扩展；未启用时改用 `snapshot`/`read`/`run`，不因此停下或转交用户 |
 | `BACKGROUND_CAPTURE_DISABLED` | 非活动页需要单独授权 `background`；未启用时改用 `snapshot`/`read`/`run` 或活动页截图，不自动提权 |
 | `SCREENSHOT_FAILED` | 核实目标、活动页和截图频率（`captureVisibleTab` 每秒最多两次），不切换前台 |
