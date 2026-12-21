@@ -66,6 +66,12 @@ function validUrl(raw) {
   return !url.username && !url.password;
 }
 
+function validPath(path) {
+  // Match the serialized pathname shown by tabs, not a URL or a relative reference.
+  return typeof path === 'string' && /^\/(?!\/)/.test(path)
+    && new URL('https://example.org' + path).pathname === path;
+}
+
 const tabId = id => Number.isInteger(id) && id >= 0 && id <= 2147483647;
 const ref = value => typeof value === 'string' && /^@s[a-z0-9]{1,64}:e[1-9]\d{0,8}$/.test(value);
 const cursor = value => typeof value === 'string' && /^c[0-9a-f]{32}$/.test(value);
@@ -82,6 +88,8 @@ function controlQuery(p) {
 }
 
 export function waitCondition(p) {
+  if (p.urlPath) return 'urlPath';
+  if (p.stableMs) return 'stable';
   return p.ready ? 'ready' : p.gone ? 'gone' : p.text ? 'text' : 'control';
 }
 
@@ -112,6 +120,8 @@ export function validRequest(req) {
     case 'find': return controlQuery(p) || (nonblank(p?.text) && (fields(p, 'text')
       || (fields(p, 'text', 'context') && Number.isInteger(p.context) && p.context >= 0 && p.context <= 50)));
     case 'wait': return controlQuery(p) || (fields(p, 'ready') && p.ready === true)
+      || (fields(p, 'urlPath') && validPath(p.urlPath))
+      || (fields(p, 'stableMs') && Number.isInteger(p.stableMs) && p.stableMs > 0 && p.stableMs <= 60000)
       || (nonblank(p?.text) && (fields(p, 'text') || (fields(p, 'text', 'gone') && p.gone === true)));
     case 'fill': return fields(p, 'ref', 'text') && ref(p.ref) && typeof p.text === 'string';
     case 'select': return fields(p, 'ref', 'option') && ref(p.ref)
@@ -199,7 +209,7 @@ export function validResponse(res, req) {
     }
     case 'wait': return fields(data, 'tab', 'condition', 'elapsedMs')
       && data.condition === waitCondition(req.params)
-      && Number.isInteger(data.elapsedMs) && data.elapsedMs >= 0 && data.elapsedMs <= req.timeoutMs;
+      && Number.isInteger(data.elapsedMs) && data.elapsedMs >= (req.params.stableMs ?? 0) && data.elapsedMs <= req.timeoutMs;
     case 'fill': case 'select': return fields(data, 'tab', 'matched') && data.matched === true;
     case 'check': case 'uncheck': return fields(data, 'tab', 'checked') && data.checked === (req.action === 'check');
     case 'click': return fields(data, 'tab', 'dispatched') && data.dispatched === true;

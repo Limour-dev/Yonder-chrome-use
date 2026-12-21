@@ -8,6 +8,7 @@
     refs.clear();
     baseline = undefined;
     clearReading();
+    clearSample();
   }
   for (const event of ['pagehide', 'popstate', 'hashchange']) addEventListener(event, invalidate, true);
   globalThis.navigation?.addEventListener('currententrychange', invalidate);
@@ -102,6 +103,21 @@
         expires: Date.now() + idleMs, timer: setTimeout(clearReading, idleMs) };
     }
     return { data };
+  }
+
+  // Compare the full normalized text locally, not a truncated read or a snapshot
+  // with fresh reference IDs. Only a document-local revision leaves the page.
+  let sample, revision = 0;
+  function clearSample() {
+    clearTimeout(sample?.timer);
+    sample = undefined;
+  }
+
+  function sampleText(content, deadline) {
+    if (sample?.content !== content) revision++;
+    clearSample();
+    sample = { content, timer: setTimeout(clearSample, deadline - Date.now()) };
+    return { data: { revision } };
   }
 
   function scroll(direction) {
@@ -203,9 +219,10 @@
       case 'wait': {
         const body = document.body;
         if (!body || (params.ready && document.readyState === 'loading')
-          || (params.gone && document.readyState !== 'complete')) return { data: { satisfied: false } };
+          || ((params.gone || params.stableMs) && document.readyState !== 'complete')) return { data: { satisfied: false } };
         if (params.role || params.name) return { data: extract(body, { interactive: true, controls: params }) };
         const content = normalize(text(body));
+        if (params.stableMs) return sampleText(content, deadline);
         if (params.ready) return { data: { satisfied: !!content || hasVisibleControl(body) } };
         const present = content.includes(normalize(params.text));
         return { data: { satisfied: params.gone ? !present : present } };

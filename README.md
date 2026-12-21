@@ -66,12 +66,15 @@ ycu read --tab 42
 ycu find --tab 42 --text 商品详情 --context 2
 ycu wait --tab 42 --text 加载中 --gone
 ycu wait --tab 42 --role button --name 下一页
+ycu wait --tab 42 --url-path /results
+ycu wait --tab 42 --stable 500ms --timeout 10s
 ycu find --tab 42 --role button --name 下一页 --exact
 ycu snapshot --tab 42 --scope '#results' -i
 ```
 
 - `find --text` 返回命中行和前后各 N 行（默认 0，最多 50），合并重叠部分。它与 `wait` 都保留引用和差异基线。`--gone` 检查加载完成后文字是否已不存在，不要求先出现。
 - 查控件时可只给角色或名称。名称默认匹配子串，加 `--exact` 匹配全名。`wait` 等到出现即可；`find` 列出匹配控件，不自动点击。同名项可用 `snapshot --scope` 查看所在区域，去掉 `-i` 可同时看正文。
+- `--url-path` 精确匹配已提交的路径，忽略查询参数和片段。`--stable` 从页面加载完成后开始，等主文档可见文本连续采样不变，不比较输入值和子页。文本变化或换文档后重新计时，不延长超时。每条 `wait` 只等一种条件；要确认结果，另用 `--text` 或 `read` 核实。
 - 范围可用 `#id`、`.class` 或 `main` 等[限定标签](doc/semantic-dom.md#精确观察)，必须唯一且可见。控件查找（包括无匹配）和局部快照替换旧引用，下一次 `diff` 返回完整快照。仅操作最近结果中实际列出的引用。
 
 ## 后台截图

@@ -17,6 +17,7 @@
 | P1 | `read --tab ID` | 可读正文，不改变已有引用 |
 | P1 | `wait --tab ID (--ready 或 --text TEXT [--gone]) [--timeout 15s]` | 实际满足的条件与耗时 |
 | O4 | `wait --tab ID [--role ROLE] [--name NAME [--exact]] [--timeout 15s]` | 等到至少一个匹配控件，不返回引用 |
+| O5 | `wait --tab ID (--url-path PATH 或 --stable 500ms) [--timeout 15s]` | 等到路径匹配或主文档可见文本稳定 |
 | P1 | `fill --tab ID REF TEXT` | 允许的普通输入框已回读匹配，响应不回显值 |
 | P1 | `click --tab ID REF` | `dispatched` 表示已派发；业务结果另查 |
 | P2 | `read --tab ID --limit N` 或 `read --tab ID --cursor TOKEN` | 开始分页或续读固定正文，不改变引用 |
@@ -37,6 +38,12 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 
 `wait --text TEXT --gone` 要求主文档加载完成，且成功探测到该文字当前不存在，不要求先出现。返回前复核文档和导航状态。控件等待与 `find` 共用角色和名称条件；所有等待均不替换引用。
 
+`wait --url-path /results` 精确匹配 Chrome 已提交 HTTP(S) 地址的 `pathname`，不匹配域名、查询参数或片段。给出 `tabs` 所示的编码路径，以单个 `/` 开头，区分大小写和末尾斜线。存在待提交地址时继续等待；路径匹配不要求文档加载完成，也不注入脚本。
+
+`wait --stable 500ms` 从主文档加载完成后的首次有效采样开始，比较 `wait --text` 使用的整个 `body` 可见文本（折叠空白，排除输入值和子页，不按输出长度截断）。空文本也可稳定。文本变化、导航、换文档或探测中断时重新计时，成功前复核主文档和标签页。轮询不检测两次采样之间已恢复的变化，也不表示网络空闲或业务完成。
+
+每次 `wait` 只指定一种条件。`--stable` 与 `--timeout` 均用正整数加 `ms` 或 `s`，最大 60000 毫秒。稳定窗口计入同一超时预算；重新计时不延长截止时间，预算不足返回 `TIMEOUT`。
+
 页面命令参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个成功结果的 `data` 均含 `tab`）：
 
 | 命令 | `params` | `data` 中的额外字段 |
@@ -49,6 +56,7 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 | `read --frames` | `{"frames":true}`，可加 `"limit":12000` | 同普通 `read` 或分页 `read` |
 | `read` 分页 | `{"limit":12000}` 或 `{"cursor":"c0123456789abcdef0123456789abcdef"}` | `markdown`、`truncated`、`nextCursor` |
 | `wait` | `{"ready":true}`、`{"text":"搜索结果"}`、`{"text":"加载中","gone":true}` 或控件查找参数 | `condition`（分别为 `ready`、`text`、`gone`、`control`）、`elapsedMs` |
+| `wait` 路径或稳定 | `{"urlPath":"/results"}` 或 `{"stableMs":500}` | `condition`（`urlPath` 或 `stable`）、`elapsedMs` |
 | `fill` | `{"ref":"@s7:e1","text":"关键词"}` | `matched: true` |
 | `select` | `{"ref":"@s7:e3","option":"o2"}`，选项编号取自该控件的快照行 | `matched: true` |
 | `check` / `uncheck` | `{"ref":"@s7:e1"}` | `check` 返回 `checked: true`，`uncheck` 返回 `checked: false` |

@@ -91,6 +91,11 @@ function markdown(data, params) {
   return `已连接 · 协议 v${VERSION} · 扩展 ${data.extensionVersion} · 全站访问：${data.siteAccess ? '已授权' : '未授权'}`;
 }
 
+function durationMs(value) {
+  if (!/^\d+(ms|s)$/.test(value)) return;
+  return parseInt(value, 10) * (value.endsWith('ms') ? 1 : 1000);
+}
+
 function parse(args, id) {
   const { values, positionals, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
     tab: { type: 'string' }, interactive: { type: 'boolean', short: 'i' },
@@ -98,18 +103,21 @@ function parse(args, id) {
     scope: { type: 'string' }, context: { type: 'string' }, gone: { type: 'boolean' },
     frames: { type: 'boolean' }, limit: { type: 'string' }, cursor: { type: 'string' },
     ready: { type: 'boolean' }, text: { type: 'string' }, timeout: { type: 'string' },
+    'url-path': { type: 'string' }, stable: { type: 'string' },
   } });
   if (tokens.filter(t => t.kind === 'option').length !== Object.keys(values).length) return;
   const [action, ...rest] = positionals;
-  const { tab, timeout, ...params } = values;
+  const { tab, timeout, 'url-path': urlPath, stable, ...params } = values;
+  if (urlPath !== undefined) params.urlPath = urlPath;
+  if (stable !== undefined) params.stableMs = durationMs(stable);
   const req = { v: VERSION, id, action, params, timeoutMs: 15000 };
   if (tab !== undefined) {
     if (!/^\d+$/.test(tab)) return;
     req.tab = Number(tab);
   }
   if (timeout !== undefined) {
-    if (!['wait', 'run'].includes(action) || !/^\d+(ms|s)$/.test(timeout)) return;
-    req.timeoutMs = parseInt(timeout, 10) * (timeout.endsWith('ms') ? 1 : 1000);
+    if (!['wait', 'run'].includes(action)) return;
+    req.timeoutMs = durationMs(timeout);
   }
   for (const key of ['limit', 'context']) {
     if (params[key] === undefined) continue;

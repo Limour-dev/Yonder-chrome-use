@@ -118,6 +118,30 @@ test('real Chrome: find and scope limit references; text searches and waits pres
     }
   });
 
+test('real Chrome: wait for a committed path and stable text without replacing references or the diff baseline',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => {
+      if (req.url === '/') return res.writeHead(302, { Location: '/results?q=never-print-query#/other' }).end();
+      res.end(`<title>路径测试</title><main>结果 <button>查看</button><input value="never-print-value"></main>`);
+    });
+    const { tab } = await cli('open', origin);
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    try {
+      assert.equal((await page('wait', '--url-path', '/results')).condition, 'urlPath');
+      await assert.rejects(page('wait', '--url-path', '/other', '--timeout', '400ms'), /TIMEOUT/);
+      const snapshot = await page('snapshot');
+      await assert.rejects(page('wait', '--stable', '1s', '--timeout', '400ms'), /TIMEOUT/);
+      const result = await page('wait', '--stable', '500ms');
+      assert.equal(result.condition, 'stable');
+      assert.ok(result.elapsedMs >= 500);
+      assert.ok((await page('click', ref(snapshot, '查看'))).dispatched);
+      assert.equal((await page('diff')).reset, false);
+      assert.equal((await cli('tabs')).tabs.find(item => item.tab === tab).active, false);
+    } finally {
+      await page('close');
+    }
+  });
+
 test('real Chrome: wait follows redirects to a form, ignores hidden controls and never matches values',
   { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
     const origin = await serve(t, (req, res) => {

@@ -70,6 +70,7 @@ async function runFile(req, api, target, url, deadline) {
 // also rechecks Chrome's current host permissions on each call.
 async function pageCommand(req, api, current, deadline, target) {
   const { url } = current;
+  if (req.params.urlPath) return { data: { satisfied: new URL(url).pathname === req.params.urlPath } };
   const stale = req.params.cursor ? 'STALE_CURSOR' : ['run', 'screenshot'].includes(req.action) ? 'BROWSER_ERROR' : 'STALE_REF';
   const execute = options => api.scripting.executeScript({ target, world: 'ISOLATED', ...options });
   const [probe] = await execute({ func: () => ({ url: location.href, installed: typeof globalThis.ycu === 'function' }) });
@@ -92,12 +93,6 @@ async function pageCommand(req, api, current, deadline, target) {
       args: [req.action, req.params, url, deadline],
     });
     if (reply?.documentId === probe.documentId && reply.result) {
-      if (req.params.gone && reply.result.data?.satisfied === true) {
-        // Even an identical URL can now belong to a different main document.
-        if (Date.now() >= deadline) return { error: 'TIMEOUT' };
-        const [latest] = await execute({ target: { tabId: req.tab }, func: () => location.href });
-        if (latest?.documentId !== probe.documentId || latest.result !== url) return { error: stale };
-      }
       return reply.result;
     }
   } catch { /* Navigation or the renderer may have interrupted dispatch. */ }
@@ -105,10 +100,17 @@ async function pageCommand(req, api, current, deadline, target) {
   return { error: lostReply(req, 'BROWSER_ERROR').error.code };
 }
 
+function stabilityWindow(previous, documentId, url, revision) {
+  if (!documentId || !Number.isSafeInteger(revision)) return;
+  if (previous?.documentId === documentId && previous.url === url && previous.revision === revision) return previous;
+  return { documentId, url, revision, since: Date.now() };
+}
+
 async function run(req, api, start, deadline) {
   const { action, id, tab, params } = req;
   const manifest = api.runtime.getManifest();
-  let failedProbe;
+  const needsComplete = params.gone || params.stableMs;
+  let failedProbe, stable;
   while (Date.now() < deadline) {
     const siteAccess = await api.permissions.contains({ origins: manifest.host_permissions });
     if (Date.now() >= deadline) break;
@@ -126,7 +128,8 @@ async function run(req, api, start, deadline) {
     if (current.incognito || (current.pendingUrl && !publicUrl(current.pendingUrl))) {
       return failure(id, 'RESTRICTED_PAGE');
     }
-    if (current.pendingUrl || (current.status === 'loading' && (!current.url || params.gone))) {
+    if (current.pendingUrl || (current.status === 'loading' && (!current.url || needsComplete))) {
+      stable = undefined;
       failedProbe = undefined;
       if (params.cursor) return failure(id, 'STALE_CURSOR');
       if (action !== 'wait') return failure(id, params.ref ? 'STALE_REF' : 'BROWSER_ERROR');
@@ -147,15 +150,30 @@ async function run(req, api, start, deadline) {
         return success(id, { tab, closed: true });
       }
       const target = { tabId: tab };
+      const probeStart = Date.now();
       let result;
       try {
         result = await pageCommand(req, api, current, deadline, target);
+        const documentId = target.documentIds?.[0];
+        if (params.stableMs && result.data) {
+          stable = stabilityWindow(stable, documentId, current.url, result.data.revision);
+          // Do not count time spent awaiting a slow final probe as stable time.
+          result = { data: { satisfied: !!stable && probeStart - stable.since >= params.stableMs } };
+        }
+        if (needsComplete && result.data?.satisfied && Date.now() < deadline) {
+          // Even an identical URL can now belong to a different main document.
+          const [latest] = await api.scripting.executeScript({
+            target: { tabId: tab }, world: 'ISOLATED', func: () => location.href,
+          });
+          if (latest?.documentId !== documentId || latest.result !== current.url) result = { error: 'STALE_REF' };
+        }
       } catch {
         result = { error: 'RESTRICTED_PAGE' };
       }
       if (action !== 'wait') {
         return result.error ? failure(id, result.error) : success(id, { tab, ...result.data });
       }
+      if (result.error) stable = undefined;
       // Chrome can reject injection both on access denial and when the main
       // document vanishes. Recheck permissions and the original tab on the
       // next pass; a second failure on the same stable target is not a redirect.
@@ -172,19 +190,23 @@ async function run(req, api, start, deadline) {
         if (result.error && result.error !== 'STALE_REF') return failure(id, result.error);
       }
       if (result.data?.satisfied === true && Date.now() < deadline) {
-        if (params.gone) {
+        if (needsComplete) {
           // A navigation may have started while examining the old document.
           const latest = await api.tabs.get(tab).catch(() => null);
           if (Date.now() >= deadline) break;
           if (!latest || latest.id !== tab) return failure(id, 'TAB_GONE');
-          if (latest.pendingUrl || latest.status === 'loading' || latest.url !== current.url) continue;
+          if (latest.pendingUrl || latest.status === 'loading' || latest.url !== current.url) {
+            stable = undefined;
+            continue;
+          }
         }
         return success(id, { tab, condition: waitCondition(params), elapsedMs: Date.now() - start });
       }
     }
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
-    await sleep(Math.min(150, remaining));
+    const nextSample = stable ? Math.max(0, stable.since + params.stableMs - Date.now()) : Infinity;
+    await sleep(Math.min(150, remaining, nextSample));
   }
   return failure(id, 'TIMEOUT');
 }

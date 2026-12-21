@@ -100,6 +100,59 @@ const click = { ...read, action: 'click', params: { ref: '@s7:e1' } };
 
 const wait = { ...read, action: 'wait', params: { ready: true }, timeoutMs: 2000 };
 
+test('path waits only match the exact committed pathname and never inject', async () => {
+  const browser = api([]);
+  const url = 'https://example.org/results';
+  const states = [
+    { pendingUrl: url, status: 'loading' },
+    { url, pendingUrl: url + '/other' },
+    { url: 'https://example.org/?q=/results#/results' },
+    { url: url + '/' },
+    { url: url + '?q=secret#frag', status: 'loading' },
+  ];
+  browser.tabs.get = async id => ({ id, ...states.shift() });
+  const result = await handle({ ...wait, params: { urlPath: '/results' } }, browser);
+  assert.equal(result.data.condition, 'urlPath');
+  assert.equal(states.length, 0);
+  assert.deepEqual(Object.keys(result.data).sort(), ['condition', 'elapsedMs', 'tab']);
+});
+
+test('stable waits restart on changed text, same-URL replacement, interrupted probes and pending navigation', async t => {
+  const browser = pages(assert.fail);
+  const url = 'https://example.org/';
+  let round = 0, lastSample;
+  const confirmations = [];
+  // Each tab observation advances beyond the 50 ms window, independent of timer jitter.
+  t.mock.method(Date, 'now', () => round * 100);
+  browser.tabs.get = async id => {
+    round++;
+    return { id, url, pendingUrl: round === 6 ? url : undefined };
+  };
+  browser.scripting.executeScript = async ({ args }) => {
+    const documentId = round < 3 ? 'a' : 'b';
+    if (round === 4) throw Error('interrupted');
+    if (lastSample === round) {
+      confirmations.push(round);
+      return [{ documentId: round === 8 ? 'c' : documentId, result: url }];
+    }
+    if (!args) return [{ documentId, result: { installed: true, url } }];
+    lastSample = round;
+    return [{ documentId, result: { data: { revision: round === 1 ? 1 : 2 } } }];
+  };
+  const result = await handle({ ...wait, params: { stableMs: 50 } }, browser);
+  assert.equal(result.data.condition, 'stable');
+  assert.deepEqual(confirmations, [8, 10]);
+  assert.equal(round, 11);
+});
+
+test('changing content cannot extend the original wait deadline', async () => {
+  let revision = 0;
+  const browser = pages(() => ({ data: { revision: ++revision } }));
+  const result = await handle({ ...wait, params: { stableMs: 50 }, deadlineMs: Date.now() + 300 }, browser);
+  assert.equal(result.error.code, 'TIMEOUT');
+  assert.ok(revision > 1);
+});
+
 test('gone does not succeed on loading, failed probes, replaced documents or a new pending URL', async () => {
   const browser = pages(assert.fail);
   const url = 'https://example.org/';

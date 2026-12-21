@@ -106,6 +106,24 @@ test('find, scoped snapshots and waits reject ambiguous filters and mismatched r
   }
 });
 
+test('path and stability waits take one condition and validate elapsed time', () => {
+  const wait = params => ({ ...req, action: 'wait', tab: 1, params });
+  for (const urlPath of ['/', '/results', '/%E6%90%9C%20a%2Fb']) assert.ok(validRequest(wait({ urlPath })));
+  for (const urlPath of [null, '', 'results', '//host', '/a/../b', '/x?y', '/x#y', '/a b', '/a\\b', 'https://host/a']) {
+    assert.ok(!validRequest(wait({ urlPath })));
+  }
+  for (const stableMs of [1, 500, 60000]) assert.ok(validRequest(wait({ stableMs })));
+  for (const stableMs of [0, -1, 1.5, 60001, '500', null]) assert.ok(!validRequest(wait({ stableMs })));
+  for (const params of [{ urlPath: '/', stableMs: 1 }, { urlPath: '/', gone: true }, { text: 'x', stableMs: 1 }]) {
+    assert.ok(!validRequest(wait(params)));
+  }
+  const result = (condition, elapsedMs) => ({ v: 1, id: req.id, ok: true, data: { tab: 1, condition, elapsedMs } });
+  assert.ok(validResponse(result('urlPath', 0), wait({ urlPath: '/' })));
+  assert.ok(!validResponse(result('urlPath', 500), wait({ stableMs: 500 })));
+  assert.ok(!validResponse(result('stable', 499), wait({ stableMs: 500 })));
+  assert.ok(validResponse(result('stable', 500), wait({ stableMs: 500 })));
+});
+
 test('page request schemas require explicit targets, bounded waits and safe open URLs', () => {
   const ref = '@s7:e1';
   for (const [action, params, data] of [

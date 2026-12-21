@@ -22,9 +22,10 @@ function documentWith(data) {
     runInNewContext(readFileSync(path, 'utf8'), context);
   }
   const read = (params = {}) => context.ycu('read', params, location.href, now + 1000);
-  const wait = params => context.ycu('wait', params, location.href, now + 1000).data.satisfied;
+  const probe = params => context.ycu('wait', params, location.href, now + 1000).data;
+  const wait = params => probe(params).satisfied;
   const find = params => context.ycu('find', params, location.href, now + 1000).data;
-  return { document: context.document, body, location, events, read, find, wait, expire() { now += 300_000; } };
+  return { document: context.document, body, location, events, read, find, probe, wait, expire() { now += 300_000; } };
 }
 
 test('continuations use frozen text, retry the last response and reject superseded positions', () => {
@@ -106,6 +107,24 @@ test('find filters raw lines before truncating and merges overlapping windows wi
   assert.equal(find({ text: '商品@1' }).markdown, '商品\\@1');
   assert.equal(find({ text: 'a' }).truncated, true);
   assert.equal(find({ text: '不存在' }).markdown, '');
+});
+
+test('stability compares normalized body text past the output limit without returning text', () => {
+  const prefix = 'x'.repeat(130000);
+  const { document, body, events, probe } = documentWith(prefix + '  初始');
+  const sample = () => probe({ stableMs: 500 });
+  document.readyState = 'interactive';
+  assert.equal(sample().revision, undefined);
+  document.readyState = 'complete';
+  const first = sample();
+  assert.deepEqual(Object.keys(first), ['revision']);
+  body.data = prefix + '\n初始  ';
+  assert.equal(sample().revision, first.revision);
+  body.data = prefix + ' 变更';
+  const changed = sample();
+  assert.notEqual(changed.revision, first.revision);
+  events.currententrychange();
+  assert.notEqual(sample().revision, changed.revision);
 });
 
 test('gone requires a complete document, body and successful negative text match', () => {
