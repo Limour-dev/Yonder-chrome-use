@@ -41,6 +41,21 @@ test('NDJSON waits for newline and dispatches only the first line', () => {
   assert.throws(() => lineDecoder(assert.fail)(Buffer.alloc(MAX_BYTES + 1)), { code: 'TOO_LARGE' });
 });
 
+test('doctor accepts only the tri-state capability report; status stays unchanged', () => {
+  const probe = { ...req, action: 'doctor' };
+  assert.ok(validRequest(probe));
+  assert.ok(!validRequest({ ...probe, tab: 42 }));
+  assert.ok(!validRequest({ ...probe, params: { ready: true } }));
+  const data = { extensionId: 'a'.repeat(32), extensionVersion: '1.0', siteAccess: null,
+    userScripts: true, visibleScreenshot: false, backgroundScreenshot: null };
+  const reply = { v: 1, id: req.id, ok: true, data };
+  assert.ok(validResponse(reply, probe));
+  assert.ok(!validResponse(reply, { ...probe, action: 'status' }));
+  for (const patch of [{ extensionId: '*' }, { extensionVersion: '\n' }, { userScripts: 0 }, { extra: true }]) {
+    assert.ok(!validResponse({ ...reply, data: { ...data, ...patch } }, probe));
+  }
+});
+
 test('request and response fields are checked per action', () => {
   assert.ok(validRequest(req));
   for (const bad of [{ v: 2 }, { id: '' }, { id: 1 }, { timeoutMs: 0 }, { timeoutMs: 60001 },

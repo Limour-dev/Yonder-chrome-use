@@ -2,13 +2,14 @@
 
 [返回索引](README.md) · [页面语义](semantic-dom.md)
 
-约定：命令名 `ycu`。默认在 stdout 输出简洁的 Markdown，除批量查询的逐页错误外，错误以 `错误码: 消息` 写入 stderr。仅显式加 `--json` 时，stdout 输出一个完整的 JSON 响应（包括错误）。所有针对已有页面的命令必须显式指定 `--tab ID`（批量查询用 `--tabs ID,ID,…`），没有隐式「最近使用页」。
+约定：命令名 `ycu`。默认在 stdout 输出简洁的 Markdown，除诊断报告和批量查询的逐页错误外，错误以 `错误码: 消息` 写入 stderr。仅显式加 `--json` 时，stdout 输出一个完整的 JSON 响应（包括错误）。所有针对已有页面的命令必须显式指定 `--tab ID`（批量查询用 `--tabs ID,ID,…`），没有隐式「最近使用页」。
 
 ## 命令面
 
 | 阶段 | 命令 | 成功结果 |
 | --- | --- | --- |
 | P0 | `status` | 扩展往返握手，协议版本和扩展版本；不只检查 Socket 文件 |
+| D1 | `doctor` | 只读检查本地配置和已连接扩展的能力，断连时保留本地报告 |
 | P0 | `tabs` | 可操作的 HTTP(S) 标签页 ID、标题、脱敏 URL、是否前台 |
 | P1 | `open URL` | 新后台页的 `tab`，不表示页面已加载 |
 | O6 | `open URL --wait [--timeout 15s]` | 在新后台页上等 `--ready`，返回 `tab`、`condition`、`elapsedMs` |
@@ -35,7 +36,7 @@
 | I2 | `scroll --tab ID --ref REF` | 按引用滚动，返回目标相对视口的位置；与 `up`、`down` 互斥 |
 | I3 | `hover --tab ID REF` | 派发合成悬浮事件；菜单是否出现另查 |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.12.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.13.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
@@ -50,6 +51,14 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 每次 `wait` 只指定一种条件。`--stable` 与 `--timeout` 均用正整数加 `ms` 或 `s`，最大 60000 毫秒。稳定窗口计入同一超时预算；重新计时不延长截止时间，预算不足返回 `TIMEOUT`。
 
 `wait` 立即探测一次，普通未命中后依次休眠 100、150、250、500 毫秒，之后保持 500 毫秒。休眠不超过剩余预算或距下一次稳定窗口确认的时间。每条请求独立计时，每次探测重新读取 DOM。
+
+### 安装诊断
+
+`doctor` 不接受 `tab` 或额外参数。CLI 检查 Node.js 22+、注册清单（0600）、与当前 Node、Skill 路径及注册来源一致的启动器（0700）、私有目录和 Socket，再向扩展发 `doctor`（`params:{}`）。扩展只读取当前运行配置和 API 状态，不打开或查询页面，不申请权限、不注入脚本、不截图、不连接调试器。
+
+- 传输层成功 `data` 含 `extensionId`、`extensionVersion` 和四个布尔值 `siteAccess`、`userScripts`、`visibleScreenshot`、`backgroundScreenshot`，探测失败的布尔值为 `null`。可选能力表示开关和 API 可用，实际操作还需全站授权和合适的页面。旧端返回 `INVALID_REQUEST` 时只用新 ID 在原截止时间内查询一次 `status`，可选项记为未知。
+- CLI 的 `data` 为 `{nodeVersion, expectedVersion, extensionVersion, checks}`，版本为字符串，本地或运行扩展版本未知时为 `null`。`checks` 的基础项为 `node`、`registration`、`launcher`、`directory`、`socket`、`connection`、`version`、`siteAccess`，可选项为 `userScripts`、`visibleScreenshot`、`backgroundScreenshot`。值为 `ok`、`error`（基础异常）、`disabled`（可选未启用）或 `unknown`（无法探测）。
+- 基础项全部正常退出 `0`，否则退出 `1`，`ok:false`，保留连接错误或给出 CLI 专用 `DOCTOR_FAILED`，仍在 stdout 输出完整报告。可选项不影响退出码。
 
 ### CLI 组合命令
 
@@ -111,7 +120,7 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 
 ## 请求和响应
 
-除上述组合命令外，一次 CLI 调用使用一条短连接，发送一个请求并读取一个终态响应。请求 ID 全局唯一，响应原样返回 `v` 和 `id`。`tab` 仅 `status`、`tabs`、`open` 可省略。参数和返回数据按命令校验，拒绝未知命令、版本和无效类型。
+除上述组合命令和诊断兼容查询外，一次 CLI 调用使用一条短连接，发送一个请求并读取一个终态响应。请求 ID 全局唯一，响应原样返回 `v` 和 `id`。`status`、`doctor`、`tabs`、`open` 禁止传 `tab`，其他请求必须传。参数和返回数据按命令校验，拒绝未知命令、版本和无效类型。
 
 ```json
 {"v":1,"id":"r1","action":"snapshot","tab":42,"params":{"interactive":true},"timeoutMs":15000}
@@ -150,6 +159,7 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | 错误码 | 调用方下一步 |
 | --- | --- |
 | `NOT_CONNECTED` | 检查 Chrome、扩展、Host 注册与 Socket，不启动新浏览器 |
+| `DOCTOR_FAILED` | 仅 CLI 诊断报告：按 `data.checks` 排查注册、权限和版本 |
 | `PERMISSION_DENIED` | 检查扩展的全站访问权限 |
 | `BUSY` | Host 繁忙，稍后再查询 |
 | `INVALID_RESPONSE` / `BROWSER_ERROR` | 检查协议版本或浏览器 API 状态 |

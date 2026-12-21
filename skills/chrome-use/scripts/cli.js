@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { failure, localResponse, lostReply, MAX_BYTES, validRequest, VERSION } from '../assets/extension/protocol.js';
 import { checkDirectory, checkSocket, socketPath } from './ipc.js';
 import { lineDecoder } from './protocol.js';
+import { doctor, doctorMarkdown } from './doctor.js';
 
 function send(request) {
   const message = JSON.stringify(request);
@@ -249,6 +250,7 @@ if (request?.action === 'run') {
 }
 let response = !request ? failure(id, 'INVALID_REQUEST')
   : fileError ? failure(id, fileError)
+  : request.action === 'doctor' ? await doctor(request, send)
   : tabs ? await queryTabs(request, tabs)
   : wait ? await openAndWait(request)
   : await send(request);
@@ -258,6 +260,7 @@ if (response.ok && request.action === 'screenshot') {
 }
 
 if (json) console.log(JSON.stringify(response));
+else if (request?.action === 'doctor') console.log(doctorMarkdown(response));
 else if (tabs) console.log(response.data.results.map(item => batchMarkdown(item, request.params)).join('\n\n'));
 else if (wait && response.ok) console.log(`后台标签页 ${response.data.tab} · ${markdown(response.data, request.params)}`);
 else if (response.error?.tab !== undefined) console.error(`${response.error.code}: 后台标签页 ${response.error.tab} 已创建，等待失败。${response.error.message}`);

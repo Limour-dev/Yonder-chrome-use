@@ -38,6 +38,18 @@ async function serve(t, handler) {
   return `http://127.0.0.1:${server.address().port}/`;
 }
 
+test('real Chrome: doctor checks the running extension and keeps tabs unchanged',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async () => {
+    const before = await cli('tabs');
+    const status = await cli('status');
+    const { checks, extensionVersion } = await cli('doctor');
+    assert.equal(extensionVersion, status.extensionVersion);
+    assert.equal(checks.siteAccess, 'ok');
+    if (process.env.YCU_TEST_RUN === '1') assert.equal(checks.userScripts, 'ok');
+    if (process.env.YCU_TEST_SCREENSHOT === '1') assert.equal(checks.backgroundScreenshot, 'ok');
+    assert.deepEqual(await cli('tabs'), before);
+  });
+
 test('real Chrome: open --wait keeps the background tab on timeout; batch isolates readiness and references',
   { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
     const origin = await serve(t, (req, res) => {

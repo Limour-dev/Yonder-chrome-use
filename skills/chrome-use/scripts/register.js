@@ -1,8 +1,7 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { checkDirectory, directory } from './ipc.js';
+import { dirname } from 'node:path';
+import { checkDirectory } from './ipc.js';
+import { launcher, launcherText, manifestPath, name } from './installation.js';
 
 const [id, ...extra] = process.argv.slice(2);
 if (process.platform !== 'linux' || !/^[a-p]{32}$/.test(id) || extra.length) {
@@ -16,21 +15,14 @@ function install(path, contents, mode) {
   renameSync(tmp, path);
 }
 
-const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
-const host = fileURLToPath(new URL('./host.js', import.meta.url));
 const origin = `chrome-extension://${id}/`;
-const launcher = join(directory, 'chrome-host');
-const config = process.env.CHROME_CONFIG_HOME || process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
-const manifests = join(config, 'google-chrome', 'NativeMessagingHosts');
-const name = 'com.yonder.chrome';
 const manifest = {
   name, description: 'Yonder Chrome Native Host', type: 'stdio',
   path: launcher, allowed_origins: [origin],
 };
 
 checkDirectory(true);
-install(launcher, `#!/bin/sh\n[ "$1" = ${quote(origin)} ] || exit 1\nexec ${quote(process.execPath)} ${quote(host)}\n`, 0o700);
-mkdirSync(manifests, { recursive: true, mode: 0o700 });
-const path = join(manifests, name + '.json');
-install(path, JSON.stringify(manifest, null, 2) + '\n', 0o600);
-console.log(`已注册 ${path}，请在 chrome://extensions 重新加载扩展。`);
+install(launcher, launcherText(origin), 0o700);
+mkdirSync(dirname(manifestPath), { recursive: true, mode: 0o700 });
+install(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 0o600);
+console.log(`已注册 ${manifestPath}，请在 chrome://extensions 重新加载扩展。`);

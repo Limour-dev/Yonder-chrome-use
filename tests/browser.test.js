@@ -36,6 +36,31 @@ test('site access is reported independently of connectivity and empty tab lists'
   assert.deepEqual((await handle(req, api([]))).data.tabs, []);
 });
 
+test('doctor checks loaded capabilities independently, without opening or inspecting pages', async () => {
+  const probe = { ...req, action: 'doctor' };
+  const browser = api([], false);
+  const extensionId = 'b'.repeat(32);
+  browser.runtime.id = extensionId;
+  browser.tabs = { query: assert.fail, captureVisibleTab: assert.fail };
+  assert.deepEqual((await handle(probe, browser)).data, {
+    extensionId, extensionVersion: '0.1.0', siteAccess: false,
+    userScripts: false, visibleScreenshot: false, backgroundScreenshot: false,
+  });
+  browser.runtime.getManifest = () => ({ version: '1', host_permissions: ['<all_urls>'] });
+  browser.permissions.contains = async () => true;
+  browser.userScripts = { execute: assert.fail, getScripts: async () => [] };
+  browser.debugger = { attach: assert.fail, sendCommand: assert.fail, detach: assert.fail };
+  assert.deepEqual((await handle(probe, browser)).data, {
+    extensionId, extensionVersion: '1', siteAccess: true,
+    userScripts: true, visibleScreenshot: true, backgroundScreenshot: true,
+  });
+  browser.permissions.contains = browser.userScripts.getScripts = async () => { throw Error('private'); };
+  const { data } = await handle(probe, browser);
+  assert.equal(data.siteAccess, null);
+  assert.equal(data.userScripts, null);
+  assert.equal(data.visibleScreenshot, true);
+});
+
 test('unsupported requests and oversized responses never reach the native port as successes', async () => {
   assert.equal((await handle({ ...req, action: 'eval' }, {})).error.code, 'INVALID_REQUEST');
   const tab = { id: 1, active: true, title: '页'.repeat(MAX_BYTES / 3), url: 'https://example.org/' };

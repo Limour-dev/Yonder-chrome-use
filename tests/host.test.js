@@ -128,6 +128,73 @@ test('CLI errors return one JSON object, correct exit code and no implicit launc
   assert.equal(existsSync(directory), false);
 });
 
+test('doctor preserves local findings offline, never repairs or executes files', async t => {
+  const { home, directory, socket, cli, register } = sandbox(t);
+  const offline = await cli('doctor', '--json');
+  assert.equal(offline.code, 1);
+  assert.equal(offline.err, '');
+  const { data, error } = JSON.parse(offline.out);
+  assert.equal(error.code, 'NOT_CONNECTED');
+  assert.equal(data.checks.registration, 'error');
+  assert.equal(data.checks.siteAccess, 'unknown');
+  assert.equal(data.checks.userScripts, 'unknown');
+  assert.equal(existsSync(directory), false);
+  assert.equal((await cli('doctor', '--tab', '42')).code, 2);
+  assert.equal(register(extension).status, 0);
+  const launcher = join(directory, 'chrome-host');
+  writeFileSync(launcher, '#!/bin/sh\necho private > ran\n');
+  symlinkSync(launcher, socket);
+  const report = await cli('doctor');
+  assert.equal(report.code, 1);
+  assert.match(report.out, /Native Host .*正常/);
+  assert.match(report.out, /启动器.*异常/);
+  assert.match(report.out, /chrome.sock.*异常/);
+  assert.match(report.out, /后台截图.*无法探测/);
+  assert.doesNotMatch(report.out, /private/);
+  assert.equal(existsSync(join(home, 'ran')), false);
+  assert.ok(lstatSync(socket).isSymbolicLink());
+  assert.match(readFileSync(launcher, 'utf8'), /private/);
+});
+
+test('doctor distinguishes optional capabilities, revoked access, wrong registration and legacy status', async t => {
+  const { skill, start, register, socket, cli } = sandbox(t);
+  assert.equal(register(extension).status, 0);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const version = JSON.parse(readFileSync(join(skill, 'assets/extension/manifest.json'))).version;
+  const data = { extensionId: extension, extensionVersion: version, siteAccess: true,
+    userScripts: null, visibleScreenshot: true, backgroundScreenshot: false };
+  async function respond(index, body) {
+    await waitFor(() => host.frames.length === index + 1);
+    const { id } = host.frames[index];
+    host.stdin.write(nativeFrame({ v: 1, id, ...body }));
+  }
+  const healthy = cli('doctor', '--json');
+  await respond(0, { ok: true, data });
+  const result = await healthy;
+  assert.equal(result.code, 0);
+  assert.deepEqual(JSON.parse(result.out).data.checks, {
+    node: 'ok', registration: 'ok', launcher: 'ok', directory: 'ok', socket: 'ok', connection: 'ok', version: 'ok',
+    siteAccess: 'ok', userScripts: 'unknown', visibleScreenshot: 'ok', backgroundScreenshot: 'disabled',
+  });
+  const denied = cli('doctor', '--json');
+  await respond(1, { ok: true, data: { ...data, extensionId: 'p'.repeat(32), siteAccess: false } });
+  const report = JSON.parse((await denied).out);
+  assert.equal(report.error.code, 'DOCTOR_FAILED');
+  assert.equal(report.data.checks.registration, 'error');
+  assert.equal(report.data.checks.siteAccess, 'error');
+  const legacy = cli('doctor', '--json');
+  await respond(2, { ok: false, error: { code: 'INVALID_REQUEST', message: 'old' } });
+  await respond(3, { ok: true, data: { extensionVersion: '0.12.0', siteAccess: true } });
+  const older = JSON.parse((await legacy).out);
+  assert.equal(older.id, host.frames[2].id);
+  assert.equal(host.frames[3].action, 'status');
+  assert.equal(host.frames[3].deadlineMs, host.frames[2].deadlineMs);
+  assert.equal(older.data.checks.version, 'error');
+  assert.equal(older.data.checks.connection, 'ok');
+  assert.equal(older.data.checks.visibleScreenshot, 'unknown');
+});
+
 test('Host and CLI each replace foreign error copy before emitting JSON or text', async t => {
   const { start, socket, call, cli, skill } = sandbox(t);
   const path = join(skill, 'assets/extension/protocol.js');

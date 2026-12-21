@@ -40,11 +40,13 @@ ycu tabs
 
 CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JSON 响应。`status` 显示连接和全站授权状态。`tabs` 中 `*` 表示所在窗口的活动页。`NOT_CONNECTED` 表示未连接，`PERMISSION_DENIED` 表示缺少全站授权。CLI 不会启动浏览器或切换标签页。
 
+连接异常或升级后，运行 `ycu doctor`（机器读取用 `ycu doctor --json`）。它只读检查 Node.js、当前用户的注册文件、启动器、Socket、扩展版本和授权；断连时仍输出本地结果。基础项异常时退出 `1`。可选项「未启用」不影响基础操作，「无法探测」不代表已关闭。诊断不启动 Chrome、不修改配置、不读取标签页或实际截图。
+
 启动器 `~/.ycu/chrome-host` 固定 Node 和 Skill 的绝对路径。路径或扩展 ID 变化后重新注册并重载扩展。卸载时先移除扩展，再删除注册脚本打印的清单文件、启动器、`~/.local/bin/ycu` 软链接和 Skill。参见[权限与信任边界](doc/architecture.md)。
 
 ## 后台搜索
 
-升级时同步更新整个 Skill，在 `chrome://extensions` 重新加载扩展以重启 Host，执行 `ycu status` 确认扩展版本为 `0.12.0`。旧 Host 或扩展会拒绝带新截止时间字段的请求。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级时同步更新整个 Skill，在 `chrome://extensions` 重新加载扩展以重启 Host，执行 `ycu status` 确认扩展版本为 `0.13.0`。旧 Host 或扩展会拒绝带新截止时间字段的请求。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search --wait --timeout 15s

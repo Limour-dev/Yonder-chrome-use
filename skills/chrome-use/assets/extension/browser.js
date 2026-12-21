@@ -37,13 +37,32 @@ async function runInPage(url, deadline, limit, script) {
   }
 }
 
-async function runFile(req, api, target, url, deadline) {
+async function userScriptsEnabled(api) {
   try {
-    if (!api.userScripts?.execute) return { error: 'USER_SCRIPTS_DISABLED' };
+    if (!api.userScripts?.execute) return false;
     await api.userScripts.getScripts(); // Also checks Chrome's per-extension toggle.
+    return true;
   } catch {
-    return { error: 'USER_SCRIPTS_DISABLED' };
+    return null;
   }
+}
+
+async function diagnose(api, manifest) {
+  const [siteAccess, userScripts] = await Promise.all([
+    Promise.resolve().then(() => api.permissions.contains({ origins: manifest.host_permissions })).catch(() => null),
+    userScriptsEnabled(api),
+  ]);
+  // Check the loaded extension, not a potentially newer manifest on disk.
+  // Never query tabs, execute scripts, capture pixels or attach a debugger here.
+  return {
+    extensionVersion: manifest.version, extensionId: api.runtime.id, siteAccess, userScripts,
+    visibleScreenshot: manifest.host_permissions.includes('<all_urls>') && !!api.tabs?.captureVisibleTab,
+    backgroundScreenshot: !!(api.debugger?.attach && api.debugger.sendCommand && api.debugger.detach),
+  };
+}
+
+async function runFile(req, api, target, url, deadline) {
+  if (!await userScriptsEnabled(api)) return { error: 'USER_SCRIPTS_DISABLED' };
   if (Date.now() >= deadline) return { error: 'TIMEOUT' };
   const code = `(${runInPage})(${JSON.stringify(url)}, ${deadline}, ${MAX_BYTES}, async () => {\n${req.params.code}\n})`;
   let reply;
@@ -110,6 +129,7 @@ function stabilityWindow(previous, documentId, url, revision) {
 async function run(req, api, start, deadline) {
   const { action, id, tab, params } = req;
   const manifest = api.runtime.getManifest();
+  if (action === 'doctor') return success(id, await diagnose(api, manifest));
   const needsComplete = params.gone || params.stableMs;
   let failedProbe, stable;
   let poll = 0;

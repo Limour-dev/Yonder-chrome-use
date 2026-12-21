@@ -59,7 +59,7 @@ O1–O4 回归：`node --test` 通过 62 项；启用隔离 Chrome 后共通过 
 
 ### 0.13.0 · 安装诊断
 
-- [ ] **D1 `doctor`。** 只读检查 Node 版本、Native Host 注册和启动器、Socket 权限、扩展连接与版本、全站授权、用户脚本开关及活动页和后台截图能力。区分基础故障、可选功能未启用和无法探测；断连时仍输出本地检查结果。支持 Markdown 和 `--json`，不启动浏览器、不修改配置或权限。
+- [x] **D1 `doctor`。** 隔离 Linux Chrome 159 实测 Markdown 和 JSON 报告，核对 Node、注册、启动器、Socket 权限、扩展连接与版本、全站授权和三种可选能力。模拟未安装、断连、异常文件、ID 不符、权限撤销、探测异常和旧扩展，验证保留本地结果，不启动浏览器、不修改配置或权限。`node --test` 通过 80 项。
 
 ### 1.0.0 · 稳定版与平台支持
 
@@ -84,6 +84,8 @@ skills/chrome-use/        可独立安装的完整 Skill
   scripts/
     cli.js                ycu 命令和退出码
     register.js           注册当前用户的 Native Host
+    doctor.js             只读安装诊断
+    installation.js       注册路径和启动器模板
     screenshot-permission.js  显式配置截图权限
     host.js               Native Host
     ipc.js                Unix Socket

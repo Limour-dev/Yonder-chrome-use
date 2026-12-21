@@ -4,7 +4,7 @@ export const MAX_BYTES = 900 * 1024;
 const writes = ['open', 'run', 'fill', 'select', 'check', 'uncheck', 'click', 'press', 'hover', 'scroll', 'back', 'reload', 'close'];
 
 const messages = {
-  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|batch|snapshot|find|screenshot|read|wait|run|fill|select|check|uncheck|click|press|hover|diff|scroll|back|reload|close [参数] [--json]',
+  INVALID_REQUEST: '请求格式不正确。用法：ycu status|doctor|tabs|open|batch|snapshot|find|screenshot|read|wait|run|fill|select|check|uncheck|click|press|hover|diff|scroll|back|reload|close [参数] [--json]',
   INVALID_RESPONSE: '浏览器返回了无效响应。',
   NOT_CONNECTED: '未连接到扩展，请检查 Chrome、扩展和 Native Host 注册。',
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',
@@ -95,7 +95,7 @@ export function waitCondition(p) {
 }
 
 export function validRequest(req) {
-  const page = !['status', 'tabs', 'open'].includes(req?.action);
+  const page = !['status', 'doctor', 'tabs', 'open'].includes(req?.action);
   const timed = Object.hasOwn(req ?? {}, 'deadlineMs');
   if (!fields(req, 'v', 'id', 'action', 'params', 'timeoutMs', ...(timed ? ['deadlineMs'] : []), ...(page ? ['tab'] : []))
     || (timed && (!Number.isSafeInteger(req.deadlineMs) || req.deadlineMs <= 0))
@@ -109,7 +109,7 @@ export function validRequest(req) {
       return fields(p, ...options) || (fields(p, ...options, 'limit')
         && Number.isInteger(p.limit) && p.limit >= 2 && p.limit <= 120000);
     }
-    case 'status': case 'tabs': case 'diff':
+    case 'status': case 'doctor': case 'tabs': case 'diff':
     case 'back': case 'reload': case 'close': return fields(p);
     case 'scroll': return (fields(p, 'direction') && ['up', 'down'].includes(p.direction))
       || (fields(p, 'ref') && ref(p.ref));
@@ -185,8 +185,14 @@ export function validResponse(res, req) {
   const { data } = res;
   if (req.tab !== undefined && data?.tab !== req.tab) return false;
   switch (req.action) {
-    case 'status': return fields(data, 'extensionVersion', 'siteAccess') && typeof data.extensionVersion === 'string'
-      && /^\d+(?:\.\d+){0,3}$/.test(data.extensionVersion) && typeof data.siteAccess === 'boolean';
+    case 'status': case 'doctor': {
+      const doctor = req.action === 'doctor';
+      const probes = doctor ? ['siteAccess', 'userScripts', 'visibleScreenshot', 'backgroundScreenshot'] : ['siteAccess'];
+      return fields(data, 'extensionVersion', ...probes, ...(doctor ? ['extensionId'] : []))
+        && typeof data.extensionVersion === 'string' && /^\d+(?:\.\d+){0,3}$/.test(data.extensionVersion)
+        && (!doctor || (typeof data.extensionId === 'string' && /^[a-p]{32}$/.test(data.extensionId)))
+        && probes.every(key => typeof data[key] === 'boolean' || (doctor && data[key] === null));
+    }
     case 'tabs': return fields(data, 'tabs') && Array.isArray(data.tabs) && data.tabs.every(validTab);
     case 'open': return fields(data, 'tab') && tabId(data.tab);
     case 'run': return fields(data, 'tab', 'result') && validResult(data.result);
