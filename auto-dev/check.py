@@ -6,7 +6,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROMPT = '继续开发，完成后git提交并推送'
+PROMPT = '继续开发，完成后git提交并推送，一次可以开发多个功能，加速推进'
 
 
 def api(path, payload=None):
