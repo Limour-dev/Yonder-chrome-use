@@ -76,7 +76,8 @@ O1–O4 回归：`node --test` 通过 62 项；启用隔离 Chrome 后共通过 
 
 ```text
 skills/chrome-use/        可独立安装的完整 Skill
-  SKILL.md                操作指南与首次连接步骤
+  SKILL.md                核心原则、常用操作与决策流程
+  references/             动态页面、复杂操作、异常恢复与安装配置（按需读取）
   package.json            独立的 Node ESM 作用域
   assets/extension/       可直接加载的 Chrome MV3 扩展
     manifest.json         权限与入口

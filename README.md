@@ -71,6 +71,8 @@ ycu read --tab 42
 
 `wait --ready` 在主文档结束 `loading` 且有正文或可见控件时返回，纯搜索表单也可以就绪。重定向期间只重新探测原标签页。核实搜索结果用 `--text`，不匹配输入值。默认 15 秒的超时预算包括连接、传输、排队和页面探测。
 
+`--ready` 和 `--stable` 都不保证目标内容已加载。处理异步列表时，先检查目标内容和加载状态，必要时直接激活已有页，再逐轮读取、去重并判断是否停止。详见[动态页面工作流](skills/chrome-use/references/dynamic-pages.md)。
+
 `snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。默认处理 HTTP(S) 主文档的普通 DOM。遇到验证码或页面验证时不要停下等待用户，按[验证码与页面验证](#验证码与页面验证)结合截图与 `run` 绕过。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
 
 ## 前台兜底
