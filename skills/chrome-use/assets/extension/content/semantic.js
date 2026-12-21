@@ -48,11 +48,16 @@
     return getComputedStyle(node).display.startsWith('inline') ? content : `\n${content}\n`;
   }
 
+  // Only these native input types display their value as a button caption.
+  function isInputButton(el) {
+    return el.localName === 'input' && ['button', 'reset', 'submit'].includes(el.type);
+  }
+
   function role(el) {
     const aria = el.getAttribute('role');
     if (['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'textbox', 'combobox'].includes(aria)) return aria;
     if (el.matches('a[href]')) return 'link';
-    if (el.matches('button,summary,input:is([type=button],[type=reset],[type=submit],[type=image])')) return 'button';
+    if (isInputButton(el) || el.matches('button,summary,input[type=image]')) return 'button';
     if (el.matches('input:is([type=checkbox],[type=radio])')) return el.type;
     if (el.matches('select')) return 'combobox';
     if (el.matches('textarea,input:is([type=text],[type=search],[type=password],[type=email],[type=url],[type=tel],:not([type]))')) return 'textbox';
@@ -64,6 +69,7 @@
     const labelled = ids.map(id => id && el.ownerDocument.getElementById(id)).filter(Boolean);
     return normalize(labelled.map(text).join(' ')) || normalize(el.getAttribute('aria-label'))
       || normalize(Array.from(el.labels ?? [], text).join(' ')) || normalize(text(el))
+      || (isInputButton(el) && normalize(el.value))
       || normalize(el.getAttribute('alt')) || normalize(el.getAttribute('placeholder'))
       || normalize(el.getAttribute('title'));
   }
@@ -268,5 +274,5 @@
     return { markdown: lines.join('\n'), truncated };
   }
 
-  globalThis.ycuSemantic = { normalize, visible, text, describe, extract, readingRoot, readChunk, diff };
+  globalThis.ycuSemantic = { normalize, visible, text, isInputButton, describe, extract, readingRoot, readChunk, diff };
 })();

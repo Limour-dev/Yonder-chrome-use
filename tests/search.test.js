@@ -105,6 +105,45 @@ test('real Chrome: run async files in the checked page and return JSON without r
     }
   });
 
+test('real Chrome: input button captions name controls and invalidate references even with fixed ARIA names',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const types = ['submit', 'button', 'reset'];
+    const origin = await serve(t, (req, res) => res.end(`
+      <main>按钮测试
+        <input type="submit" value="预览">
+        <input type="button" value="查看  详情">
+        <input type="reset" value="清空">
+        ${types.map(type => `<input type="${type}" value="预览" aria-label="固定${type}">`).join('')}
+        <input type="text" role="button" value="never-print-text">
+        <input type="password" value="never-print-password">
+        <button onclick="for (const el of document.querySelectorAll('input[value=预览]')) el.value='确认'">改文案</button>
+        <p>点击次数 <span id="count">0</span></p>
+      </main><script>
+        document.addEventListener('click', e => {
+          if (e.target.matches('input')) document.getElementById('count').textContent++;
+        });
+      </script>`));
+    const { tab } = await cli('open', origin);
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    try {
+      await page('wait', '--text', '按钮测试');
+      const first = await page('snapshot');
+      assert.match(first.markdown, /button "查看 详情" click/);
+      assert.match(first.markdown, /button "清空" click/);
+      const targets = ['预览', ...types.map(type => `固定${type}`)].map(label => ref(first, label));
+      await page('click', ref(first, '改文案'));
+      for (const target of targets) await assert.rejects(page('click', target), /STALE_REF/);
+      const body = (await page('read')).markdown;
+      assert.match(body, /点击次数 0/);
+      assert.doesNotMatch(body, /确认|查看 详情|清空/);
+      const next = await page('snapshot', '-i');
+      await page('click', ref(next, '确认'));
+      assert.match((await page('read')).markdown, /点击次数 1/);
+    } finally {
+      await page('close');
+    }
+  });
+
 test('real Chrome: check and uncheck respect native state, radio groups, cancellation and stale targets',
   { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
     const origin = await serve(t, (req, res) => res.end(`

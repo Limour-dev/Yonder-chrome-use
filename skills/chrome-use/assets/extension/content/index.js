@@ -1,6 +1,6 @@
 (() => {
   if (typeof globalThis.ycu === 'function') return;
-  const { normalize, visible, text, describe, extract, readingRoot, readChunk, diff } = globalThis.ycuSemantic;
+  const { normalize, visible, text, isInputButton, describe, extract, readingRoot, readChunk, diff } = globalThis.ycuSemantic;
   let refs = new Map();
   let baseline;
   // Same-document navigations can reuse the URL and the very same nodes.
@@ -16,7 +16,7 @@
     return JSON.stringify([location.href, kind, name, flags, actions, node.id, node.getAttribute('name'), node.type,
       node.href, node.form?.action, node.formAction, node.getAttribute('data-id'),
       node.getAttribute('target'), node.getAttribute('formtarget'), node.getAttribute('formmethod'),
-      node.matches('button,input:is([type=checkbox],[type=radio])') ? node.value : null]);
+      isInputButton(node) || node.matches('button,input:is([type=checkbox],[type=radio])') ? node.value : null]);
   }
 
   function context(node) {
