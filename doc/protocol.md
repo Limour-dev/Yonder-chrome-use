@@ -11,9 +11,12 @@
 | P0 | `status` | 扩展往返握手，协议版本和扩展版本；不只检查 Socket 文件 |
 | P0 | `tabs` | 可操作的 HTTP(S) 标签页 ID、标题、脱敏 URL、是否前台 |
 | P1 | `open URL` | 新后台页的 `tab`，不表示页面已加载 |
-| P1 | `snapshot --tab ID [-i]` | Markdown、快照 ID；`-i` 仅交互元素 |
+| P1 | `snapshot --tab ID [-i] [--scope SELECTOR]` | Markdown、快照 ID；`-i` 仅交互元素 |
+| O1 | `find --tab ID [--role ROLE] [--name NAME [--exact]]` | 匹配的控件快照；角色、名称至少给一个 |
+| O2 | `find --tab ID --text TEXT [--context N]` | 命中正文及上下文，不改变已有引用 |
 | P1 | `read --tab ID` | 可读正文，不改变已有引用 |
-| P1 | `wait --tab ID (--ready 或 --text TEXT) [--timeout 15s]` | 实际满足的条件与耗时 |
+| P1 | `wait --tab ID (--ready 或 --text TEXT [--gone]) [--timeout 15s]` | 实际满足的条件与耗时 |
+| O4 | `wait --tab ID [--role ROLE] [--name NAME [--exact]] [--timeout 15s]` | 等到至少一个匹配控件，不返回引用 |
 | P1 | `fill --tab ID REF TEXT` | 允许的普通输入框已回读匹配，响应不回显值 |
 | P1 | `click --tab ID REF` | `dispatched` 表示已派发；业务结果另查 |
 | P2 | `read --tab ID --limit N` 或 `read --tab ID --cursor TOKEN` | 开始分页或续读固定正文，不改变引用 |
@@ -32,16 +35,20 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 
 `wait --ready` 要求主文档已结束 `loading`，且有可读正文或快照能识别的可见控件，不保证业务结果就绪。`--text` 匹配规范化的可见文本，不匹配输入值。默认 15 秒，最大 60 秒。主文档替换导致探测中断时，只在剩余时间内重新检查原标签页和授权。撤权、受限页面和标签页消失分别返回 `PERMISSION_DENIED`、`RESTRICTED_PAGE` 和 `TAB_GONE`。等待不得触发重复导航、点击或表单提交。不要基于单个关键词断言站点拒绝访问；出现验证码或页面检查时结合 `snapshot`、`screenshot` 和 `run` 继续尝试并核实。
 
-P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个成功结果的 `data` 均含 `tab`）：
+`wait --text TEXT --gone` 要求主文档加载完成，且成功探测到该文字当前不存在，不要求先出现。返回前复核文档和导航状态。控件等待与 `find` 共用角色和名称条件；所有等待均不替换引用。
+
+页面命令参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个成功结果的 `data` 均含 `tab`）：
 
 | 命令 | `params` | `data` 中的额外字段 |
 | --- | --- | --- |
 | `open` | `{"url":"https://example.org/"}`，不接受 URL 用户名或密码 | 无 |
-| `snapshot` | `{"interactive":false}` | `snapshotId`、`markdown`、`truncated` |
+| `snapshot` | `{"interactive":false}`，可加 `"scope":"#items"` | `snapshotId`、`markdown`、`truncated` |
+| `find` 控件 | `{"role":"button","name":"搜索","exact":true}` | `snapshotId`、`markdown`、`truncated` |
+| `find` 正文 | `{"text":"商品详情","context":2}` | `markdown`、`truncated` |
 | `read` | `{}` | `markdown`、`truncated` |
 | `read --frames` | `{"frames":true}`，可加 `"limit":12000` | 同普通 `read` 或分页 `read` |
 | `read` 分页 | `{"limit":12000}` 或 `{"cursor":"c0123456789abcdef0123456789abcdef"}` | `markdown`、`truncated`、`nextCursor` |
-| `wait` | `{"ready":true}` 或 `{"text":"搜索结果"}` | `condition`（`ready` 或 `text`）、`elapsedMs` |
+| `wait` | `{"ready":true}`、`{"text":"搜索结果"}`、`{"text":"加载中","gone":true}` 或控件查找参数 | `condition`（分别为 `ready`、`text`、`gone`、`control`）、`elapsedMs` |
 | `fill` | `{"ref":"@s7:e1","text":"关键词"}` | `matched: true` |
 | `select` | `{"ref":"@s7:e3","option":"o2"}`，选项编号取自该控件的快照行 | `matched: true` |
 | `check` / `uncheck` | `{"ref":"@s7:e1"}` | `check` 返回 `checked: true`，`uncheck` 返回 `checked: false` |
@@ -52,6 +59,8 @@ P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个�
 | `close` | `{}` | `closed: true`（已核实目标 ID 消失） |
 | `run` | `{"code":"return document.title;"}`，仅传源码 | `result`（JSON 值） |
 | `screenshot` | `{"format":"png"}` 或 `{"format":"jpeg"}` | 传输时为 `image`（Base64，无前缀）；CLI 写入文件后替换为 `path`、`format` 和 `bytes` |
+
+`find` 的两种参数互斥。角色为 `button`、`link`、`checkbox`、`radio`、`switch`、`tab`、`textbox`、`combobox` 或 `input`。`exact` 只随 `name` 使用，传入时为 `true`。正文 `context` 为 0–50 的整数，默认 0。成功时 `markdown` 为空且 `truncated: false` 才表示没有匹配。控件查找和局部快照替换引用并清空全页差异基线，正文查找都不改变。范围语法和匹配规则见[精确观察](semantic-dom.md#精确观察)。
 
 `read` 不带分页参数时保持原请求和响应格式。`--limit` 指定每页上限（整数 2–120000，单位为 UTF-16 码元），与 `--cursor` 互斥。续读继承第一页的上限。`nextCursor` 为 `c` 加 32 位小写十六进制数字时，`truncated: true`，用该游标读取下一页；为 `null` 时停止。停止时 `truncated: false` 表示读完，`true` 表示达到了正文总上限。详见[长文分页](semantic-dom.md#长文分页p2)。
 
@@ -127,6 +136,7 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `ACTIVE_TAB` | 不关闭窗口的活动页，不为关闭而切换前台 |
 | `NO_BACK_ENTRY` | 无可确认的同源上一页，核实目标 URL 和当前页面 |
 | `STALE_REF` | 重新快照，核实目标后使用新引用 |
+| `INVALID_SCOPE` | 范围不存在、不可见或不唯一；核对选择器，不自动回退到全页 |
 | `STALE_CURSOR` | 核对目标后用 `read --limit` 重新开始，丢弃上一轮拼接结果 |
 | `UNSUPPORTED_ACTION` | 检查快照中列出的可用操作；必要时用 `run` 页面脚本或 `screenshot` 处理，不猜测相近动作 |
 | `VALUE_MISMATCH` | 值或选中状态回读不匹配或控件被替换，先核实再决定下一步 |

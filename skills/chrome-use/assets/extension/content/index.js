@@ -23,7 +23,17 @@
     return node.parentElement.closest('tr,li,article,section,form,[role=row],[data-id]') ?? node.parentElement;
   }
 
-  function snapshot(interactive, deadline, incremental = false) {
+  function resolveScope(selector) {
+    const matches = document.querySelectorAll(selector);
+    if (matches.length !== 1) return;
+    const root = matches[0];
+    if (document.body?.contains(root) && visible(root)
+      && !root.parentElement?.closest('select,textarea,iframe,canvas')) return root;
+  }
+
+  function snapshot({ interactive, scope: selector, controls, incremental }, deadline) {
+    const root = selector ? resolveScope(selector) : document.body;
+    if (selector && !root) return { error: 'INVALID_SCOPE' };
     const snapshotId = 's' + Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join('');
     const next = new Map();
     const contexts = new Map();
@@ -31,12 +41,12 @@
       const ref = `@${snapshotId}:e${next.size + 1}`;
       const scope = context(node);
       if (!contexts.has(scope)) contexts.set(scope, normalize(text(scope)));
-      next.set(ref, { node, form: node.form, parent: node.parentElement, scope, label: contexts.get(scope),
+      next.set(ref, { node, selector, root, form: node.form, parent: node.parentElement, scope, label: contexts.get(scope),
         key: identity(node, info), choices: info.choices });
       return ref;
     }
-    const result = extract(document.body, { register, interactive });
-    const comparable = !interactive && !result.truncated;
+    const result = extract(root, { register, interactive, controls });
+    const comparable = !selector && !interactive && !result.truncated;
     const patch = incremental && comparable && baseline?.url === location.href
       ? diff(baseline.markdown, result.markdown) : null;
     // A snapshot ID is public. Do not accept guessed indices for controls
@@ -137,6 +147,9 @@
     const saved = refs.get(params.ref);
     if (!saved || !visible(saved.node)) return { error: 'STALE_REF' };
     const { node, scope } = saved;
+    if (saved.selector && (resolveScope(saved.selector) !== saved.root || !saved.root.contains(node))) {
+      return { error: 'STALE_REF' };
+    }
     const info = describe(node);
     if (!info || identity(node, info) !== saved.key || node.parentElement !== saved.parent
       || node.form !== saved.form || context(node) !== scope || normalize(text(scope)) !== saved.label) return { error: 'STALE_REF' };
@@ -170,8 +183,11 @@
     if (Date.now() >= deadline) return { error: 'TIMEOUT' };
     if (location.href !== url) return { error: params.cursor ? 'STALE_CURSOR' : 'STALE_REF' };
     switch (action) {
-      case 'snapshot': return snapshot(params.interactive, deadline);
-      case 'diff': return snapshot(false, deadline, true);
+      case 'snapshot': return snapshot(params, deadline);
+      case 'diff': return snapshot({ incremental: true }, deadline);
+      case 'find': return params.text
+        ? { data: extract(readingRoot(document), { findText: params }) }
+        : snapshot({ interactive: true, controls: params }, deadline);
       case 'scroll': return scroll(params.direction);
       case 'back': {
         // The browser Back button may skip entries created without a user
@@ -186,10 +202,13 @@
       case 'read': return read(params, deadline);
       case 'wait': {
         const body = document.body;
-        if (!body || (params.ready && document.readyState === 'loading')) return { data: { satisfied: false } };
+        if (!body || (params.ready && document.readyState === 'loading')
+          || (params.gone && document.readyState !== 'complete')) return { data: { satisfied: false } };
+        if (params.role || params.name) return { data: extract(body, { interactive: true, controls: params }) };
         const content = normalize(text(body));
-        const satisfied = params.ready ? !!content || hasVisibleControl(body) : content.includes(normalize(params.text));
-        return { data: { satisfied } };
+        if (params.ready) return { data: { satisfied: !!content || hasVisibleControl(body) } };
+        const present = content.includes(normalize(params.text));
+        return { data: { satisfied: params.gone ? !present : present } };
       }
       case 'check': case 'uncheck':
       case 'click': case 'fill': case 'select': return perform(action, params, deadline);

@@ -72,6 +72,40 @@ test('error text can change, but code, types, envelope and request identity must
   }
 });
 
+test('find, scoped snapshots and waits reject ambiguous filters and mismatched results', () => {
+  const page = (action, params) => ({ ...req, action, params, tab: 1 });
+  for (const action of ['find', 'wait']) {
+    for (const params of [{ role: 'button' }, { name: '搜索' }, { role: 'link', name: '详情', exact: true }]) {
+      assert.ok(validRequest(page(action, params)));
+    }
+    for (const params of [{}, { role: 'unknown' }, { name: ' ' }, { role: 'button', exact: true },
+      { name: 'a', exact: false }, { name: 'x', text: 'x' }, { text: 'x', exact: true }, { role: 'button', gone: true }]) {
+      assert.equal(validRequest(page(action, params)), false);
+    }
+  }
+  for (const context of [0, 50, -1, 51, 1.5, '1', null]) {
+    assert.equal(validRequest(page('find', { text: '商品', context })), context === 0 || context === 50);
+  }
+  for (const scope of ['main', '.card', '#item-1', '', '#', '[value]', 'main,body', 'form:has(input)', 'a b', 1]) {
+    assert.equal(validRequest(page('snapshot', { scope, interactive: true })), ['main', '.card', '#item-1'].includes(scope));
+  }
+  const response = data => ({ v: 1, id: req.id, ok: true, data: { tab: 1, ...data } });
+  const text = page('find', { text: 'a' });
+  const controls = page('find', { name: 'a' });
+  const result = { markdown: '', truncated: false };
+  assert.ok(validResponse(response(result), text));
+  assert.ok(!validResponse(response(result), controls));
+  result.snapshotId = 's1';
+  assert.ok(validResponse(response(result), controls));
+  assert.ok(!validResponse(response(result), text));
+  for (const [params, condition] of [[{ text: '加载中', gone: true }, 'gone'], [{ name: '搜索' }, 'control']]) {
+    const wait = page('wait', params);
+    assert.ok(validRequest(wait));
+    assert.ok(validResponse(response({ condition, elapsedMs: 5 }), wait));
+    assert.ok(!validResponse(response({ condition: 'text', elapsedMs: 5 }), wait));
+  }
+});
+
 test('page request schemas require explicit targets, bounded waits and safe open URLs', () => {
   const ref = '@s7:e1';
   for (const [action, params, data] of [

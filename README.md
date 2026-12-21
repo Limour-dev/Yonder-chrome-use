@@ -60,6 +60,20 @@ ycu read --tab 42
 
 `snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。默认处理 HTTP(S) 主文档的普通 DOM。遇到验证码或页面验证时不要停下等待用户，按[验证码与页面验证](#验证码与页面验证)结合截图与 `run` 绕过。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
 
+## 查找、局部快照和等待
+
+```bash
+ycu find --tab 42 --text 商品详情 --context 2
+ycu wait --tab 42 --text 加载中 --gone
+ycu wait --tab 42 --role button --name 下一页
+ycu find --tab 42 --role button --name 下一页 --exact
+ycu snapshot --tab 42 --scope '#results' -i
+```
+
+- `find --text` 返回命中行和前后各 N 行（默认 0，最多 50），合并重叠部分。它与 `wait` 都保留引用和差异基线。`--gone` 检查加载完成后文字是否已不存在，不要求先出现。
+- 查控件时可只给角色或名称。名称默认匹配子串，加 `--exact` 匹配全名。`wait` 等到出现即可；`find` 列出匹配控件，不自动点击。同名项可用 `snapshot --scope` 查看所在区域，去掉 `-i` 可同时看正文。
+- 范围可用 `#id`、`.class` 或 `main` 等[限定标签](doc/semantic-dom.md#精确观察)，必须唯一且可见。控件查找（包括无匹配）和局部快照替换旧引用，下一次 `diff` 返回完整快照。仅操作最近结果中实际列出的引用。
+
 ## 后台截图
 
 `screenshot` 只截指定标签页的当前视口，不切换标签页，不滚动拼接。先用 `ycu tabs` 核对目标。带 `*` 的标签页是所在窗口的活动页，即使该窗口未聚焦，也使用 `captureVisibleTab`，不连接调试器。验证码、滑块、图形检查、Canvas 和跨源子页的视觉状态都可用截图观察。建议先配置 `visible` 模式：

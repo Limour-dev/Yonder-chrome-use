@@ -67,6 +67,9 @@ function markdown(data, params) {
       `${active ? '*' : '-'} ${tab} ${JSON.stringify(title)} ${url}`).join('\n');
   }
   if (data.markdown !== undefined) {
+    if (!data.markdown && (params.text || params.role || params.name)) {
+      return data.truncated ? '[已截断]' : '没有匹配。';
+    }
     const header = data.reset === undefined ? '' : `[${data.reset ? '完整快照' : '差异'} ${data.snapshotId}]\n`;
     const body = data.reset === false && !data.markdown ? '没有语义变化。' : data.markdown;
     if (data.nextCursor) return `${body}\n[续读：ycu read --tab ${data.tab} --cursor ${data.nextCursor}]`;
@@ -91,6 +94,8 @@ function markdown(data, params) {
 function parse(args, id) {
   const { values, positionals, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
     tab: { type: 'string' }, interactive: { type: 'boolean', short: 'i' },
+    role: { type: 'string' }, name: { type: 'string' }, exact: { type: 'boolean' },
+    scope: { type: 'string' }, context: { type: 'string' }, gone: { type: 'boolean' },
     frames: { type: 'boolean' }, limit: { type: 'string' }, cursor: { type: 'string' },
     ready: { type: 'boolean' }, text: { type: 'string' }, timeout: { type: 'string' },
   } });
@@ -106,9 +111,10 @@ function parse(args, id) {
     if (!['wait', 'run'].includes(action) || !/^\d+(ms|s)$/.test(timeout)) return;
     req.timeoutMs = parseInt(timeout, 10) * (timeout.endsWith('ms') ? 1 : 1000);
   }
-  if (params.limit !== undefined) {
-    if (!/^\d+$/.test(params.limit)) return;
-    params.limit = Number(params.limit);
+  for (const key of ['limit', 'context']) {
+    if (params[key] === undefined) continue;
+    if (!/^\d+$/.test(params[key])) return;
+    params[key] = Number(params[key]);
   }
   if (action === 'snapshot') params.interactive ??= false;
   if (action === 'screenshot') {

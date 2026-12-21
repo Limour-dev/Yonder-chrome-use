@@ -38,6 +38,86 @@ async function serve(t, handler) {
   return `http://127.0.0.1:${server.address().port}/`;
 }
 
+test('real Chrome: an oversized match is truncated without leaving a guessable live reference',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => res.end(`
+      <button>首项</button><button aria-label="${'x'.repeat(120000)}">末项</button>`));
+    const { tab } = await cli('open', origin);
+    try {
+      await cli('wait', '--tab', tab, '--ready');
+      const found = await cli('find', '--tab', tab, '--role', 'button');
+      assert.equal(found.truncated, true);
+      assert.equal(found.markdown, `@${found.snapshotId}:e1 button "首项" click`);
+      await assert.rejects(cli('click', '--tab', tab, `@${found.snapshotId}:e2`), /STALE_REF/);
+      assert.ok((await cli('click', '--tab', tab, ref(found, '首项'))).dispatched);
+    } finally {
+      await cli('close', '--tab', tab);
+    }
+  });
+
+test('real Chrome: find and scope limit references; text searches and waits preserve them',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => res.end(`<!doctype html>
+      <nav><a href="#">搜索</a>外部</nav>
+      <main><p>前一</p><p>前二</p><h2>商品详情</h2><p>@s1:e1</p><p>商品详情二</p><p>后一</p><p>后二</p>
+        <section id="items" class="card">区域正文
+          <button onclick="document.querySelector('#status').textContent='完成'">搜索</button>
+          <input type="submit" value="搜索 更多"><input value="never-print-value">
+          <button onclick="this.parentElement.removeAttribute('id')">改范围</button>
+        </section>
+        <section class="card"><button disabled>搜索</button></section>
+        <div hidden id="hidden"><button>隐藏按钮</button></div><p id="status">加载中</p>
+      </main>`));
+    const { tab } = await cli('open', origin);
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    try {
+      await page('wait', '--ready');
+      const full = await page('snapshot');
+      const hits = await page('find', '--text', '商品详情', '--context', 2);
+      assert.equal(hits.markdown, '前一\n前二\n## 商品详情\n\\@s1:e1\n商品详情二\n后一\n后二');
+      assert.equal((await page('find', '--text', '外部')).markdown, '');
+      assert.equal((await page('find', '--text', 'never-print')).markdown, '');
+      assert.equal((await page('diff')).reset, false);
+      const broad = await page('find', '--name', '搜索');
+      assert.equal(broad.markdown.split('\n').length, 4);
+      assert.match(broad.markdown, /link/);
+      assert.match(broad.markdown, /搜索 更多/);
+      const buttons = await page('find', '--role', 'button');
+      assert.equal(buttons.markdown.split('\n').length, 4);
+      const exact = await page('find', '--role', 'button', '--name', ' 搜索 ', '--exact');
+      assert.equal(exact.markdown.split('\n').length, 2);
+      assert.match(exact.markdown, /disabled/);
+      await assert.rejects(page('click', ref(buttons, '搜索')), /STALE_REF/);
+      await assert.rejects(page('click', `@${exact.snapshotId}:e3`), /STALE_REF/);
+      await assert.rejects(page('wait', '--text', '加载中', '--gone', '--timeout', '400ms'), /TIMEOUT/);
+      assert.equal((await page('wait', '--role', 'button', '--name', '搜索 更多', '--exact')).condition, 'control');
+      await page('find', '--text', '加载中');
+      await page('click', ref(exact, '搜索'));
+      assert.equal((await page('wait', '--text', '加载中', '--gone')).condition, 'gone');
+      assert.equal((await page('diff')).reset, true);
+      const local = await page('snapshot', '--scope', '#items');
+      assert.match(local.markdown, /区域正文/);
+      assert.doesNotMatch(local.markdown, /外部|商品详情|disabled/);
+      await assert.rejects(page('click', ref(full, '搜索')), /STALE_REF/);
+      assert.equal((await page('diff')).reset, true);
+      const scoped = await page('snapshot', '-i', '--scope', '#items');
+      assert.doesNotMatch(scoped.markdown, /区域正文/);
+      for (const scope of ['#missing', '.card', '#hidden']) {
+        await assert.rejects(page('snapshot', '--scope', scope), /INVALID_SCOPE/);
+      }
+      await page('click', ref(scoped, '改范围'));
+      await assert.rejects(page('click', ref(scoped, '搜索')), /STALE_REF/);
+      const last = await page('find', '--role', 'link');
+      const none = await page('find', '--name', '不存在');
+      assert.equal(none.markdown, '');
+      assert.equal(none.truncated, false);
+      await assert.rejects(page('click', ref(last, '搜索')), /STALE_REF/);
+      assert.equal((await cli('tabs')).tabs.find(item => item.tab === tab).active, false);
+    } finally {
+      await page('close');
+    }
+  });
+
 test('real Chrome: wait follows redirects to a form, ignores hidden controls and never matches values',
   { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
     const origin = await serve(t, (req, res) => {

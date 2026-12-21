@@ -4,7 +4,7 @@ export const MAX_BYTES = 900 * 1024;
 const writes = ['open', 'run', 'fill', 'select', 'check', 'uncheck', 'click', 'scroll', 'back', 'reload', 'close'];
 
 const messages = {
-  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|snapshot|screenshot|read|wait|run|fill|select|check|uncheck|click|diff|scroll|back|reload|close [参数] [--json]',
+  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|snapshot|find|screenshot|read|wait|run|fill|select|check|uncheck|click|diff|scroll|back|reload|close [参数] [--json]',
   INVALID_RESPONSE: '浏览器返回了无效响应。',
   NOT_CONNECTED: '未连接到扩展，请检查 Chrome、扩展和 Native Host 注册。',
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',
@@ -24,6 +24,7 @@ const messages = {
   ACTIVE_TAB: '不关闭所在窗口的活动标签页。',
   RESTRICTED_PAGE: '无法访问目标页面。',
   STALE_REF: '页面或元素已变化，请重新获取快照。',
+  INVALID_SCOPE: '范围必须唯一匹配主文档正文中的可见元素。',
   STALE_CURSOR: '续读位置已失效，请核对标签页后用 read --limit 重新读取。',
   NO_BACK_ENTRY: '没有可确认的同源上一页。',
   UNSUPPORTED_ACTION: '目标元素不支持此操作，可改用 run 页面脚本或 screenshot 核实。',
@@ -69,6 +70,21 @@ const tabId = id => Number.isInteger(id) && id >= 0 && id <= 2147483647;
 const ref = value => typeof value === 'string' && /^@s[a-z0-9]{1,64}:e[1-9]\d{0,8}$/.test(value);
 const cursor = value => typeof value === 'string' && /^c[0-9a-f]{32}$/.test(value);
 
+const nonblank = value => typeof value === 'string' && !!value.trim();
+const roles = ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'textbox', 'combobox', 'input'];
+
+function controlQuery(p) {
+  const keys = ['role', 'name', 'exact'].filter(k => Object.hasOwn(p ?? {}, k));
+  return fields(p, ...keys) && (keys.includes('role') || keys.includes('name'))
+    && (!keys.includes('role') || roles.includes(p.role))
+    && (!keys.includes('name') || nonblank(p.name))
+    && (!keys.includes('exact') || (keys.includes('name') && p.exact === true));
+}
+
+export function waitCondition(p) {
+  return p.ready ? 'ready' : p.gone ? 'gone' : p.text ? 'text' : 'control';
+}
+
 export function validRequest(req) {
   const page = !['status', 'tabs', 'open'].includes(req?.action);
   const timed = Object.hasOwn(req ?? {}, 'deadlineMs');
@@ -90,9 +106,13 @@ export function validRequest(req) {
     case 'open': return fields(p, 'url') && validUrl(p.url);
     case 'run': return fields(p, 'code') && typeof p.code === 'string' && !!p.code.trim();
     case 'screenshot': return fields(p, 'format') && ['png', 'jpeg'].includes(p.format);
-    case 'snapshot': return fields(p, 'interactive') && typeof p.interactive === 'boolean';
-    case 'wait': return (fields(p, 'ready') && p.ready === true)
-      || (fields(p, 'text') && typeof p.text === 'string' && !!p.text.trim());
+    case 'snapshot': return (fields(p, 'interactive') || (fields(p, 'interactive', 'scope')
+      && typeof p.scope === 'string' && /^(?:[.#][a-zA-Z_][\w-]{0,127}|main|article|section|nav|aside|form|dialog)$/.test(p.scope)))
+      && typeof p.interactive === 'boolean';
+    case 'find': return controlQuery(p) || (nonblank(p?.text) && (fields(p, 'text')
+      || (fields(p, 'text', 'context') && Number.isInteger(p.context) && p.context >= 0 && p.context <= 50)));
+    case 'wait': return controlQuery(p) || (fields(p, 'ready') && p.ready === true)
+      || (nonblank(p?.text) && (fields(p, 'text') || (fields(p, 'text', 'gone') && p.gone === true)));
     case 'fill': return fields(p, 'ref', 'text') && ref(p.ref) && typeof p.text === 'string';
     case 'select': return fields(p, 'ref', 'option') && ref(p.ref)
       && typeof p.option === 'string' && /^o[1-9]\d{0,2}$/.test(p.option);
@@ -160,11 +180,13 @@ export function validResponse(res, req) {
     case 'close': return fields(data, 'tab', 'closed') && data.closed === true;
     case 'scroll': return fields(data, 'tab', 'before', 'after', 'atBoundary')
       && Number.isFinite(data.before) && Number.isFinite(data.after) && typeof data.atBoundary === 'boolean';
-    case 'diff': case 'snapshot': return fields(data, 'tab', 'snapshotId', 'markdown', 'truncated',
-      ...(req.action === 'diff' ? ['reset'] : []))
-      && (req.action !== 'diff' || typeof data.reset === 'boolean')
-      && typeof data.snapshotId === 'string' && /^s[a-z0-9]{1,64}$/.test(data.snapshotId)
-      && typeof data.markdown === 'string' && typeof data.truncated === 'boolean';
+    case 'find': case 'diff': case 'snapshot': {
+      if (typeof data.markdown !== 'string' || data.markdown.length > 120000 || typeof data.truncated !== 'boolean') return false;
+      if (req.action === 'find' && req.params.text) return fields(data, 'tab', 'markdown', 'truncated');
+      return fields(data, 'tab', 'snapshotId', 'markdown', 'truncated', ...(req.action === 'diff' ? ['reset'] : []))
+        && (req.action !== 'diff' || typeof data.reset === 'boolean')
+        && typeof data.snapshotId === 'string' && /^s[a-z0-9]{1,64}$/.test(data.snapshotId);
+    }
     case 'read': {
       const { limit, cursor: previous } = req.params;
       const paged = limit !== undefined || previous !== undefined;
@@ -176,7 +198,7 @@ export function validResponse(res, req) {
         && (data.nextCursor === null || (data.truncated && cursor(data.nextCursor) && data.nextCursor !== previous));
     }
     case 'wait': return fields(data, 'tab', 'condition', 'elapsedMs')
-      && data.condition === (req.params.ready ? 'ready' : 'text')
+      && data.condition === waitCondition(req.params)
       && Number.isInteger(data.elapsedMs) && data.elapsedMs >= 0 && data.elapsedMs <= req.timeoutMs;
     case 'fill': case 'select': return fields(data, 'tab', 'matched') && data.matched === true;
     case 'check': case 'uncheck': return fields(data, 'tab', 'checked') && data.checked === (req.action === 'check');

@@ -100,6 +100,34 @@ const click = { ...read, action: 'click', params: { ref: '@s7:e1' } };
 
 const wait = { ...read, action: 'wait', params: { ready: true }, timeoutMs: 2000 };
 
+test('gone does not succeed on loading, failed probes, replaced documents or a new pending URL', async () => {
+  const browser = pages(assert.fail);
+  const url = 'https://example.org/';
+  let round = 0, checks = 0;
+  browser.tabs.get = async id => {
+    round++;
+    return { id, url, status: round === 1 ? 'loading' : 'complete', pendingUrl: round === 5 ? url : undefined };
+  };
+  let confirming = false;
+  browser.scripting.executeScript = async ({ args }) => {
+    if (round === 2) throw new Error('frame removed');
+    if (args) {
+      checks++;
+      confirming = true;
+      return [{ documentId: 'a', result: { data: { satisfied: true } } }];
+    }
+    if (confirming) {
+      confirming = false;
+      return [{ documentId: round === 3 ? 'b' : 'a', result: url }];
+    }
+    return [{ documentId: 'a', result: { installed: true, url } }];
+  };
+  const result = await handle({ ...wait, params: { text: '加载中', gone: true } }, browser);
+  assert.equal(result.data.condition, 'gone');
+  assert.equal(checks, 3);
+  assert.equal(round, 7);
+});
+
 test('wait follows redirects and same-URL document replacements through probe, install and dispatch', async () => {
   const browser = pages(assert.fail);
   let round = 0;

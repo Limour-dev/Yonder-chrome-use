@@ -262,6 +262,9 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
   const { cli } = sandbox(t);
   for (const args of [['read'], ['snapshot', '--tab', '-1'], ['wait', '--tab', '2', '--text', 'secret', '--ready'],
     ['wait', '--tab', '2', '--ready', '--timeout', '61s'], ['read', '--tab', '2', '--tab', '3'],
+    ['find', '--tab', '2', '--exact'], ['find', '--tab', '2', '--text', 'secret', '--context', '1e1'],
+    ['find', '--tab', '2', '--role', 'button', '--text', 'secret'], ['wait', '--tab', '2', '--gone'],
+    ['snapshot', '--tab', '2', '--scope', 'main,body'], ['find', '--tab', '2', '--name', 'secret', '--name', 'x'],
     ['close'], ['reload', '--tab', '2', '-i'], ['back', '--tab', '2', '3'],
     ['read', '--tab', '2', '--limit', '1e3'], ['read', '--tab', '2', '--cursor', 'secret'],
     ['read', '--tab', '2', '--frames', '--cursor', 'c' + 'a'.repeat(32)], ['snapshot', '--tab', '2', '--frames'],
@@ -462,10 +465,15 @@ test('CLI and Host round-trip diff, scroll and tab commands; lost writes are amb
   const host = start();
   await waitFor(() => existsSync(socket));
   const snapshot = { snapshotId: 's7', markdown: '', truncated: false };
-  for (const [action, args, data, output] of [
+  for (const [action, args, data, output, params = {}] of [
+    ['find', ['--name', '搜索', '--exact'], snapshot, /没有匹配/, { name: '搜索', exact: true }],
+    ['find', ['--role', 'button'], { ...snapshot, truncated: true }, /^\s*\[已截断\]/, { role: 'button' }],
+    ['find', ['--text', '商品', '--context', '2'], { markdown: '', truncated: false }, /没有匹配/, { text: '商品', context: 2 }],
+    ['snapshot', ['--scope', 'main', '-i'], snapshot, /^\s*$/, { scope: 'main', interactive: true }],
+    ['wait', ['--text', '加载中', '--gone'], { condition: 'gone', elapsedMs: 30 }, /gone 已满足/, { text: '加载中', gone: true }],
     ['diff', [], { ...snapshot, reset: true, markdown: '# 内容' }, /完整快照 s7.*# 内容/s],
     ['diff', [], { ...snapshot, reset: false }, /差异 s7.*没有语义变化/s],
-    ['scroll', ['down'], { before: 0, after: 99, atBoundary: true }, /0 → 99 px.*边界/],
+    ['scroll', ['down'], { before: 0, after: 99, atBoundary: true }, /0 → 99 px.*边界/, { direction: 'down' }],
     ['back', [], { requested: 'back' }, /已请求返回/],
     ['reload', [], { requested: 'reload' }, /已请求刷新/],
     ['close', [], { closed: true }, /标签页 7 已关闭/],
@@ -475,7 +483,7 @@ test('CLI and Host round-trip diff, scroll and tab commands; lost writes are amb
     const req = host.frames.shift();
     assert.equal(req.action, action);
     assert.equal(req.tab, 7);
-    assert.deepEqual(req.params, args.length ? { direction: args[0] } : {});
+    assert.deepEqual(req.params, params);
     host.stdin.write(nativeFrame({ v: 1, id: req.id, ok: true, data: { tab: 7, ...data } }));
     const result = await pending;
     assert.equal(result.code, 0);

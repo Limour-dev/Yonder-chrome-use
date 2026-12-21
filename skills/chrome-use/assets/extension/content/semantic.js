@@ -204,7 +204,33 @@
     return value.slice(start, end);
   }
 
-  function extract(root, { register, interactive, paged, frames } = {}) {
+  // Only unmatched leading context needs buffering. Lines already emitted as
+  // trailing context never need to be included a second time.
+  function contextFilter({ text, context = 0 }, emit) {
+    const needle = normalize(text);
+    const before = [];
+    let after = 0;
+    return (value, prefix = '') => {
+      const line = prefix + escape(value);
+      if (normalize(value).includes(needle)) {
+        for (const previous of before) emit(previous);
+        before.length = 0;
+        emit(line);
+        after = context;
+      } else if (after) {
+        emit(line);
+        after--;
+      } else if (context) {
+        before.push(line);
+        if (before.length > context) before.shift();
+      }
+    };
+  }
+
+  function extract(root, { register, interactive, paged, frames, controls, findText } = {}) {
+    const wantedName = normalize(controls?.name);
+    const filter = findText && contextFilter(findText, emit);
+    let satisfied = false;
     const lines = [];
     let remaining = paged ? 4_000_000 : maxChars - 1;
     let truncated = false;
@@ -224,13 +250,16 @@
     }
     function flush() {
       const value = normalize(pending);
-      if (value && !interactive) emit(prefix + escape(value));
+      if (value && !interactive) {
+        if (filter) filter(value, prefix);
+        else emit(prefix + escape(value));
+      }
       pending = prefix = '';
     }
     function visit(node, depth = 0) {
       if (truncated) return;
       if (node.nodeType === Node.TEXT_NODE) {
-        pending += node.data;
+        if (!interactive) pending += node.data;
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || hidden(node)) return;
@@ -248,6 +277,11 @@
       const info = describe(node, !!register);
       if (info) {
         if (!node.getClientRects().length) return;
+        if (controls) {
+          if (controls.role && controls.role !== info.kind) return;
+          if (wantedName && !(controls.exact ? info.name === wantedName : info.name.includes(wantedName))) return;
+          if (!register) { satisfied = true; return; }
+        }
         if (register) {
           flush();
           const ref = register(node, info);
@@ -257,12 +291,17 @@
       }
       if (node.matches('iframe,canvas')) {
         flush();
-        if (!interactive) emit(`[${node.localName} 未读取]`);
+        if (!interactive && !filter) emit(`[${node.localName} 未读取]`);
         return;
       }
       if (node.matches('pre')) {
         flush();
-        if (!interactive) emit('```\n' + text(node).trimEnd().split('\n').map(escape).join('\n') + '\n```');
+        if (filter) {
+          for (const line of text(node).trimEnd().split('\n')) {
+            if (line.trim()) filter(line);
+            if (truncated) break;
+          }
+        } else if (!interactive) emit('```\n' + text(node).trimEnd().split('\n').map(escape).join('\n') + '\n```');
         return;
       }
       const block = node.matches('br,hr') || !getComputedStyle(node).display.startsWith('inline');
@@ -272,12 +311,13 @@
       if (node.matches('td,th')) prefix = '| ';
       for (const child of node.childNodes) {
         visit(child, depth);
-        if (truncated) break;
+        if (truncated || satisfied) break;
       }
       if (block) flush();
     }
     if (root) visit(root);
     flush();
+    if (controls && !register) return { satisfied };
     return { markdown: lines.join('\n'), truncated };
   }
 

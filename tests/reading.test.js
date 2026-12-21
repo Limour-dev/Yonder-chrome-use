@@ -23,7 +23,8 @@ function documentWith(data) {
   }
   const read = (params = {}) => context.ycu('read', params, location.href, now + 1000);
   const wait = params => context.ycu('wait', params, location.href, now + 1000).data.satisfied;
-  return { document: context.document, body, location, events, read, wait, expire() { now += 300_000; } };
+  const find = params => context.ycu('find', params, location.href, now + 1000).data;
+  return { document: context.document, body, location, events, read, find, wait, expire() { now += 300_000; } };
 }
 
 test('continuations use frozen text, retry the last response and reject superseded positions', () => {
@@ -91,6 +92,35 @@ function framed(...children) {
     },
   };
 }
+
+test('find filters raw lines before truncating and merges overlapping windows without minting refs', () => {
+  const { document, find } = documentWith('');
+  const lines = ['a'.repeat(120001), '前', '商品@1', '中', '商品@2', '后', '其他', '另一个', '商品@3'];
+  const body = framed().contentDocument.body;
+  document.body = body;
+  body.childNodes = lines.map(line => framed(line).contentDocument.body);
+  const result = find({ text: '商品@', context: 1 });
+  assert.equal(result.markdown, '前\n商品\\@1\n中\n商品\\@2\n后\n另一个\n商品\\@3');
+  assert.equal(result.truncated, false);
+  assert.equal(result.snapshotId, undefined);
+  assert.equal(find({ text: '商品@1' }).markdown, '商品\\@1');
+  assert.equal(find({ text: 'a' }).truncated, true);
+  assert.equal(find({ text: '不存在' }).markdown, '');
+});
+
+test('gone requires a complete document, body and successful negative text match', () => {
+  const { body, document, wait } = documentWith('加载中');
+  const gone = () => wait({ text: '加载中', gone: true });
+  document.readyState = 'complete';
+  assert.equal(gone(), false);
+  body.data = '';
+  for (const state of ['loading', 'interactive', 'complete']) {
+    document.readyState = state;
+    assert.equal(gone(), state === 'complete');
+  }
+  document.body = null;
+  assert.equal(gone(), false);
+});
 
 test('ready requires a non-loading document and visible text or a control, not an input value', () => {
   const { document, wait } = documentWith('');

@@ -1,4 +1,4 @@
-import { deadlineFor, failure, lostReply, MAX_BYTES, publicUrl, validRequest, validResult, VERSION } from './protocol.js';
+import { deadlineFor, failure, lostReply, MAX_BYTES, publicUrl, validRequest, validResult, VERSION, waitCondition } from './protocol.js';
 import { screenshot } from './screenshot.js';
 
 const queues = new Map();
@@ -91,7 +91,15 @@ async function pageCommand(req, api, current, deadline, target) {
       func: (...args) => globalThis.ycu(...args),
       args: [req.action, req.params, url, deadline],
     });
-    if (reply?.documentId === probe.documentId && reply.result) return reply.result;
+    if (reply?.documentId === probe.documentId && reply.result) {
+      if (req.params.gone && reply.result.data?.satisfied === true) {
+        // Even an identical URL can now belong to a different main document.
+        if (Date.now() >= deadline) return { error: 'TIMEOUT' };
+        const [latest] = await execute({ target: { tabId: req.tab }, func: () => location.href });
+        if (latest?.documentId !== probe.documentId || latest.result !== url) return { error: stale };
+      }
+      return reply.result;
+    }
   } catch { /* Navigation or the renderer may have interrupted dispatch. */ }
   if (req.action === 'wait') return { error: 'RESTRICTED_PAGE' };
   return { error: lostReply(req, 'BROWSER_ERROR').error.code };
@@ -118,7 +126,7 @@ async function run(req, api, start, deadline) {
     if (current.incognito || (current.pendingUrl && !publicUrl(current.pendingUrl))) {
       return failure(id, 'RESTRICTED_PAGE');
     }
-    if (current.pendingUrl || (!current.url && current.status === 'loading')) {
+    if (current.pendingUrl || (current.status === 'loading' && (!current.url || params.gone))) {
       failedProbe = undefined;
       if (params.cursor) return failure(id, 'STALE_CURSOR');
       if (action !== 'wait') return failure(id, params.ref ? 'STALE_REF' : 'BROWSER_ERROR');
@@ -163,8 +171,15 @@ async function run(req, api, start, deadline) {
         failedProbe = undefined;
         if (result.error && result.error !== 'STALE_REF') return failure(id, result.error);
       }
-      if (result.data?.satisfied && Date.now() < deadline) {
-        return success(id, { tab, condition: params.ready ? 'ready' : 'text', elapsedMs: Date.now() - start });
+      if (result.data?.satisfied === true && Date.now() < deadline) {
+        if (params.gone) {
+          // A navigation may have started while examining the old document.
+          const latest = await api.tabs.get(tab).catch(() => null);
+          if (Date.now() >= deadline) break;
+          if (!latest || latest.id !== tab) return failure(id, 'TAB_GONE');
+          if (latest.pendingUrl || latest.status === 'loading' || latest.url !== current.url) continue;
+        }
+        return success(id, { tab, condition: waitCondition(params), elapsedMs: Date.now() - start });
       }
     }
     const remaining = deadline - Date.now();

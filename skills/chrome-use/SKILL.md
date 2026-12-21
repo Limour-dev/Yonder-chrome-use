@@ -31,6 +31,12 @@ ycu status
 4. 仅使用该页最近快照生成且列出相应动作的引用。例如 `ycu fill --tab 42 @s7:e1 'Rust 数据库'`，回读匹配后再 `ycu click --tab 42 @s7:e2`。示例 ID 和引用须替换为实际返回值。不要把密码或令牌作为命令行参数。
 5. 「已派发点击」不代表提交成功。用 `ycu wait --tab 42 --text '搜索结果' --timeout 15s` 和 `ycu read --tab 42` 核对查询词和结果。`--text` 不匹配输入值；超时预算包含连接、传输、排队和探测。等待和读取不替换引用；重新快照会替换引用。
 
+精确观察：
+
+- `ycu find --tab 42 --text 商品详情 --context 2` 返回命中行及前后各两行，保留引用。正文中的编号不是引用。截断时不能断言没有其他匹配。
+- `ycu wait --tab 42 --text 加载中 --gone` 等页面加载完且文字不存在。`ycu wait --tab 42 --role button --name 下一页` 等控件出现，不确认其可操作。
+- `ycu find --tab 42 --role button --name 下一页 --exact` 按全名查控件；可只给角色或名称，省略 `--exact` 时名称匹配子串。同名项用 `ycu snapshot --tab 42 --scope '#results'` 查看区域正文和控件，可加 `-i`。范围用唯一可见的 `#id`、`.class` 或 `main` 等标签。控件查找和局部快照都替换旧引用并清空 `diff` 基线，不按位置猜目标。
+
 设置选中状态时优先用 `ycu check --tab 42 @s7:e1`（原生复选框或单选按钮）或 `ycu uncheck --tab 42 @s7:e1`（仅复选框），而不是 `click` 切换。只用快照列出的动作，状态已匹配时不会再次点击。切换单选按钮直接 `check` 目标项。状态改变后取新快照，核实 `checked`、`unchecked` 和页面结果。
 
 看到 `@s7:e3 combobox "排序" o1:"默认" selected o2:"最新发布" select` 时，可用 `ycu select --tab 42 @s7:e3 o2` 选择「最新发布」。仅用同一控件行列出的可用编号，不猜编号，不选 `disabled` 项。同名项先核对分组。选择后用新快照核实 `selected` 和关联控件变化。
