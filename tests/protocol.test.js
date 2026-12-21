@@ -73,6 +73,7 @@ test('page request schemas require explicit targets, bounded waits and safe open
     ['wait', { ready: true }, { condition: 'ready', elapsedMs: 15 }],
     ['wait', { text: '你好' }, { condition: 'text', elapsedMs: 100 }],
     ['fill', { ref, text: '' }, { matched: true }],
+    ['select', { ref, option: 'o2' }, { matched: true }],
     ['click', { ref }, { dispatched: true }],
     ['run', { code: 'return await Promise.resolve(1);' }, { result: { values: [null, false, 1, '页'] } }],
   ]) {
@@ -91,6 +92,9 @@ test('page request schemas require explicit targets, bounded waits and safe open
     assert.ok(!validRequest({ ...wait, params }));
   }
   assert.ok(!validRequest({ ...wait, action: 'click', params: { ref: 'button' } }));
+  for (const option of [null, 1, 'o0', 'o01', 'o1000', 'o1\n', '1', '名称']) {
+    assert.ok(!validRequest({ ...wait, action: 'select', params: { ref, option } }));
+  }
   const open = url => ({ ...req, action: 'open', params: { url } });
   assert.ok(validRequest(open('https://example.org/?q=中文#test')));
   for (const url of [null, 'example.org', 'file:///tmp', 'javascript:void(0)', 'chrome://settings',

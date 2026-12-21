@@ -77,7 +77,29 @@
     return true;
   }
 
-  function describe(el) {
+  // Option labels are snapshot metadata, never part of read/wait or ancestor text.
+  function choicesFor(el, flags) {
+    const choices = new Map();
+    if (el.options.length > 500) {
+      flags.push('options-omitted');
+      return choices;
+    }
+    for (const option of el.options) {
+      const group = option.closest('optgroup');
+      if (hidden(option) || (group && hidden(group))) continue;
+      const label = normalize(option.label);
+      if (!label) continue;
+      const token = `o${option.index + 1}`;
+      const disabled = option.matches(':disabled') || option.closest('[inert],[aria-disabled="true"]');
+      const prefix = group?.label ? `${normalize(group.label)} / ` : '';
+      const caption = JSON.stringify(escape(prefix + label));
+      flags.push(`${token}:${caption}${option.selected ? ' selected' : ''}${disabled ? ' disabled' : ''}`);
+      if (!disabled) choices.set(token, { option, value: option.value });
+    }
+    return choices;
+  }
+
+  function describe(el, withChoices = true) {
     const kind = role(el);
     if (!kind) return;
     const flags = [];
@@ -93,6 +115,11 @@
     if (el.matches('textarea,input') && ['textarea', 'text', 'search'].includes(el.type)) {
       flags.push(el.value ? 'nonempty' : 'empty');
       if (!disabled && !readonly) actions.push('fill');
+    }
+    if (withChoices && el.matches('select') && !el.multiple && !disabled && !readonly) {
+      const choices = choicesFor(el, flags);
+      if (choices.size) actions.push('select');
+      return { kind, name: name(el), flags, actions, choices };
     }
     if (!disabled && ['link', 'button', 'checkbox', 'radio', 'switch', 'tab'].includes(kind)
       && typeof el.click === 'function' && !el.matches('input[type=file],input[type=password]')
@@ -197,7 +224,7 @@
         emit(`[/iframe ${id}]`);
         return;
       }
-      const info = describe(node);
+      const info = describe(node, !!register);
       if (info) {
         if (!node.getClientRects().length) return;
         if (register) {

@@ -22,8 +22,9 @@
 | P2 | `scroll --tab ID up` 或 `scroll --tab ID down` | 前后滚动位置或已到边界 |
 | P2 | `back`、`reload`、`close`（均需 `--tab ID`） | 导航请求状态或经核实已关闭 |
 | P2 | `run --tab ID FILE [--timeout 15s]` | 等待本地脚本在指定页执行，返回 `result` |
+| P2 | `select --tab ID REF OPTION` | 原生单选下拉框的选项已回读匹配 |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.6.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.7.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
@@ -40,6 +41,7 @@ P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个�
 | `read` 分页 | `{"limit":12000}` 或 `{"cursor":"c0123456789abcdef0123456789abcdef"}` | `markdown`、`truncated`、`nextCursor` |
 | `wait` | `{"ready":true}` 或 `{"text":"搜索结果"}` | `condition`（`ready` 或 `text`）、`elapsedMs` |
 | `fill` | `{"ref":"@s7:e1","text":"关键词"}` | `matched: true` |
+| `select` | `{"ref":"@s7:e3","option":"o2"}`，选项编号取自该控件的快照行 | `matched: true` |
 | `click` | `{"ref":"@s7:e2"}` | `dispatched: true` |
 | `diff` | `{}` | `snapshotId`、`markdown`、`truncated`、`reset` |
 | `scroll` | `{"direction":"up"}` 或 `{"direction":"down"}` | `before`、`after`（CSS 像素）、`atBoundary`（操作后是否到达指定方向边界） |

@@ -268,6 +268,27 @@ test('run preserves Markdown strings and renders nested lists unless --json is e
   assert.equal(await host.exited, 0);
 });
 
+test('select passes only the snapshot reference and option token; a lost reply is ambiguous', async t => {
+  const { cli, start, socket } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const args = ['select', '--tab', '7', '@s7:e2'];
+  assert.equal((await cli(...args, '2')).code, 2);
+  const pending = cli(...args, 'o2');
+  await waitFor(() => host.frames.length === 1);
+  const req = host.frames.shift();
+  assert.equal(req.action, 'select');
+  assert.deepEqual(req.params, { ref: '@s7:e2', option: 'o2' });
+  host.stdin.write(nativeFrame({ v: 1, id: req.id, ok: true, data: { tab: 7, matched: true } }));
+  assert.match((await pending).out, /已选中并回读匹配/);
+  const lost = cli(...args, 'o3', '--json');
+  await waitFor(() => host.frames.length === 1);
+  host.stdin.end();
+  assert.equal(JSON.parse((await lost).out).error.code, 'OUTCOME_UNKNOWN');
+  assert.equal(await host.exited, 0);
+  assert.equal(host.frames.length, 1);
+});
+
 test('lost Native Port after click returns OUTCOME_UNKNOWN without a second request', async t => {
   const { cli, start, socket } = sandbox(t);
   const host = start();

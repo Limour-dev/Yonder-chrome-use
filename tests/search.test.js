@@ -69,6 +69,60 @@ test('real Chrome: run async files in the checked page and return JSON without r
     }
   });
 
+test('real Chrome: native single-select uses the observed option, checks rollback and never echoes values',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => res.end(`
+      <main>选择测试
+        <select id="city" aria-label="地区">
+          <option>全部</option><option hidden>never-print-hidden</option>
+          <optgroup label="华东"><option value="never-print-id">上海</option>
+            <option value="never-print-id">上海</option></optgroup>
+          <optgroup disabled><option>锁定</option></optgroup>
+        </select>
+        <select multiple aria-label="多选"><option>never-print-multiple</option></select>
+        <select aria-label="超长">${'<option>never-print-oversized</option>'.repeat(501)}</select>
+        <select aria-label="回滚" onchange="this.selectedIndex=0"><option>甲</option><option>乙</option></select>
+        <button onclick="city.options[2].replaceWith(city.options[2].cloneNode(true))">替换</button>
+        <button onclick="city.options[2].value='mutated'">改值</button>
+        <p id="events"></p>
+      </main><script>
+        for (const type of ['input', 'change']) document.addEventListener(type, e => {
+          if (e.target === city) events.textContent += type + city.selectedIndex;
+        });
+      </script>`));
+    const { tab } = await cli('open', origin);
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    try {
+      await page('wait', '--text', '选择测试');
+      const first = await page('snapshot');
+      const city = ref(first, '地区');
+      assert.match(first.markdown, /o1:"全部" selected o3:"华东 \/ 上海" o4:"华东 \/ 上海" o5:"锁定" disabled select/);
+      for (const token of ['o2', 'o5', 'o6']) {
+        await assert.rejects(page('select', city, token), /UNSUPPORTED_ACTION/);
+      }
+      await assert.rejects(page('select', ref(first, '多选'), 'o1'), /UNSUPPORTED_ACTION/);
+      assert.match(first.markdown, /"超长" options-omitted$/m);
+      await assert.rejects(page('select', ref(first, '超长'), 'o1'), /UNSUPPORTED_ACTION/);
+      await assert.rejects(page('select', ref(first, '回滚'), 'o2'), /VALUE_MISMATCH/);
+      assert.equal((await page('select', city, 'o1')).matched, true);
+      assert.equal((await page('select', city, 'o4')).matched, true);
+      const body = (await page('read')).markdown;
+      assert.match(body, /input3change3$/);
+      assert.doesNotMatch(body, /上海/);
+      const patch = await page('diff');
+      assert.match(patch.markdown, /^\+ @.*o4:"华东 \/ 上海" selected/m);
+      await assert.rejects(page('select', city, 'o1'), /STALE_REF/);
+      for (const label of ['替换', '改值']) {
+        const snap = await page('snapshot', '-i');
+        await page('click', ref(snap, label));
+        await assert.rejects(page('select', ref(snap, '地区'), 'o3'), /STALE_REF/);
+      }
+      assert.match((await page('read')).markdown, /input3change3$/);
+    } finally {
+      await page('close');
+    }
+  });
+
 // Opt-in only. Use a connected test profile; this creates two background tabs.
 test('real Chrome: background search, paged reads, diff, scrolling, history and verified close', { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
   const html = readFileSync(new URL('search.html', import.meta.url));

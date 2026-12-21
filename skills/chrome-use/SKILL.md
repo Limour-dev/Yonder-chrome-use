@@ -31,6 +31,8 @@ node "${SKILL_DIR}/scripts/cli.js" status
 4. 仅使用该页最近快照生成且列出相应动作的引用。例如 `ycu fill --tab 42 @s7:e1 'Rust 数据库'`，回读匹配后再 `ycu click --tab 42 @s7:e2`。示例 ID 和引用须替换为实际返回值。不要把密码或令牌作为命令行参数。
 5. 「已派发点击」不代表提交成功。用 `ycu wait --tab 42 --text '搜索结果' --timeout 15s` 和 `ycu read --tab 42` 核对查询词和结果。等待和读取不替换引用；重新快照会替换引用。
 
+看到 `@s7:e3 combobox "排序" o1:"默认" selected o2:"最新发布" select` 时，可用 `ycu select --tab 42 @s7:e3 o2` 选择「最新发布」。仅用同一控件行列出的可用编号，不猜编号，不选 `disabled` 项。同名项先核对分组。选择后用新快照核实 `selected` 和关联控件变化。
+
 ## 复杂操作
 
 固定命令无法方便完成时，核对 `tab` 后，用 `ycu run --tab 42 ./task.js --timeout 30s` 执行自己编写或已审阅的 UTF-8 文件。文件是异步函数体，可直接 `await`。用 `return` 只返回必要内容，例如 `return [...document.querySelectorAll('h2')].map(el => el.innerText);`。字符串直接显示，数组和对象显示为列表。不要依赖 `console.log`。

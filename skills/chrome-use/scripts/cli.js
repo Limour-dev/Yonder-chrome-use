@@ -78,7 +78,7 @@ function markdown(data, params) {
   if (data.requested) return `已请求${data.requested === 'back' ? '返回' : '刷新'}标签页 ${data.tab}，请核实页面结果。`;
   if (data.closed) return `标签页 ${data.tab} 已关闭。`;
   if (data.condition) return `${data.condition} 已满足 · ${data.elapsedMs} ms`;
-  if (data.matched) return '已填写并回读匹配。';
+  if (data.matched) return params.option ? '已选中并回读匹配。' : '已填写并回读匹配。';
   if (data.dispatched) return '已派发点击，请核实页面结果。';
   if (data.tab !== undefined) return `后台标签页 ${data.tab}`;
   return `已连接 · 协议 v${VERSION} · 扩展 ${data.extensionVersion} · 全站访问：${data.siteAccess ? '已授权' : '未授权'}`;
@@ -108,6 +108,7 @@ function parse(args, id) {
   }
   if (action === 'snapshot') params.interactive ??= false;
   const keys = action === 'open' ? ['url'] : action === 'fill' ? ['ref', 'text']
+    : action === 'select' ? ['ref', 'option']
     : action === 'click' ? ['ref'] : action === 'scroll' ? ['direction'] : action === 'run' ? ['code'] : [];
   if (keys.length !== rest.length) return;
   for (const [i, key] of keys.entries()) {

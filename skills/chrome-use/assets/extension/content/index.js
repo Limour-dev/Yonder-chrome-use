@@ -12,8 +12,8 @@
     }, true);
   }
 
-  function identity(node, info) {
-    return JSON.stringify([location.href, info, node.id, node.getAttribute('name'), node.type,
+  function identity(node, { kind, name, flags, actions }) {
+    return JSON.stringify([location.href, kind, name, flags, actions, node.id, node.getAttribute('name'), node.type,
       node.href, node.form?.action, node.formAction, node.getAttribute('data-id'),
       node.getAttribute('target'), node.getAttribute('formtarget'), node.getAttribute('formmethod'),
       node.matches('button') ? node.value : null]);
@@ -31,7 +31,8 @@
       const ref = `@${snapshotId}:e${next.size + 1}`;
       const scope = context(node);
       if (!contexts.has(scope)) contexts.set(scope, normalize(text(scope)));
-      next.set(ref, { node, parent: node.parentElement, scope, label: contexts.get(scope), key: identity(node, info) });
+      next.set(ref, { node, parent: node.parentElement, scope, label: contexts.get(scope),
+        key: identity(node, info), choices: info.choices });
       return ref;
     }
     const result = extract(document.body, { register, interactive });
@@ -106,6 +107,19 @@
     return { data: { before, after, atBoundary } };
   }
 
+  async function selectOption(node, { option, value }) {
+    const matches = () => node.isConnected && node.ownerDocument === document && !node.multiple
+      && node.options[node.selectedIndex] === option && option.value === value;
+    if (!option.selected) {
+      node.selectedIndex = option.index;
+      node.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      if (!matches()) return { error: 'VALUE_MISMATCH' };
+      node.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }
+    return matches() ? { data: { matched: true } } : { error: 'VALUE_MISMATCH' };
+  }
+
   async function perform(action, params, deadline) {
     const saved = refs.get(params.ref);
     if (!saved || !visible(saved.node)) return { error: 'STALE_REF' };
@@ -115,6 +129,14 @@
       || context(node) !== scope || normalize(text(scope)) !== saved.label) return { error: 'STALE_REF' };
     if (!info.actions.includes(action)) return { error: 'UNSUPPORTED_ACTION' };
     if (Date.now() >= deadline) return { error: 'TIMEOUT' };
+    if (action === 'select') {
+      const choice = saved.choices.get(params.option);
+      if (!choice) return { error: 'UNSUPPORTED_ACTION' };
+      const current = info.choices.get(params.option);
+      // Even identical labels and values must not retarget a replaced option.
+      if (current?.option !== choice.option || current.value !== choice.value) return { error: 'STALE_REF' };
+      return selectOption(node, choice);
+    }
     if (action === 'click') {
       node.click();
       return { data: { dispatched: true } };
@@ -155,7 +177,7 @@
           : !!content?.includes(normalize(params.text));
         return { data: { satisfied } };
       }
-      case 'click': case 'fill': return perform(action, params, deadline);
+      case 'click': case 'fill': case 'select': return perform(action, params, deadline);
       default: return { error: 'INVALID_REQUEST' };
     }
   };
