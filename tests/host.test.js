@@ -186,6 +186,8 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
   const { cli } = sandbox(t);
   for (const args of [['read'], ['snapshot', '--tab', '-1'], ['wait', '--tab', '2', '--text', 'secret', '--ready'],
     ['wait', '--tab', '2', '--ready', '--timeout', '61s'], ['read', '--tab', '2', '--tab', '3'],
+    ['close'], ['reload', '--tab', '2', '-i'], ['back', '--tab', '2', '3'],
+    ['scroll', '--tab', '2'], ['scroll', '--tab', '2', 'left'], ['diff', '--tab', '2', '-i'],
     ['click', '--tab', '2', 'button'], ['fill', '--tab', '2', 'secret'], ['open', 'file:///secret']]) {
     const result = await cli(...args, '--json');
     assert.equal(result.code, 2);
@@ -208,4 +210,37 @@ test('lost Native Port after click returns OUTCOME_UNKNOWN without a second requ
   assert.equal(host.frames.length, 1);
   assert.equal(host.frames[0].tab, 7);
   assert.deepEqual(host.frames[0].params, { ref: '@s7:e2' });
+});
+
+test('CLI and Host round-trip diff, scroll and tab commands; lost writes are ambiguous', async t => {
+  const { cli, start, socket } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const snapshot = { snapshotId: 's7', markdown: '', truncated: false };
+  for (const [action, args, data, output] of [
+    ['diff', [], { ...snapshot, reset: true, markdown: '# 内容' }, /完整快照 s7.*# 内容/s],
+    ['diff', [], { ...snapshot, reset: false }, /差异 s7.*没有语义变化/s],
+    ['scroll', ['down'], { before: 0, after: 99, atBoundary: true }, /0 → 99 px.*边界/],
+    ['back', [], { requested: 'back' }, /已请求返回/],
+    ['reload', [], { requested: 'reload' }, /已请求刷新/],
+    ['close', [], { closed: true }, /标签页 7 已关闭/],
+  ]) {
+    const pending = cli(action, '--tab', '7', ...args);
+    await waitFor(() => host.frames.length === 1);
+    const req = host.frames.shift();
+    assert.equal(req.action, action);
+    assert.equal(req.tab, 7);
+    assert.deepEqual(req.params, args.length ? { direction: args[0] } : {});
+    host.stdin.write(nativeFrame({ v: 1, id: req.id, ok: true, data: { tab: 7, ...data } }));
+    const result = await pending;
+    assert.equal(result.code, 0);
+    assert.match(result.out, output);
+  }
+  const pending = ['scroll', 'back', 'reload', 'close'].map(action =>
+    cli(action, '--tab', '7', '--json', ...(action === 'scroll' ? ['up'] : [])));
+  await waitFor(() => host.frames.length === pending.length);
+  host.stdin.end();
+  for (const result of await Promise.all(pending)) {
+    assert.equal(JSON.parse(result.out).error.code, 'OUTCOME_UNKNOWN');
+  }
 });

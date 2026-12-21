@@ -61,6 +61,11 @@ test('page request schemas require explicit targets, bounded waits and safe open
   for (const [action, params, data] of [
     ['snapshot', { interactive: false }, { snapshotId: 's7', markdown: '', truncated: false }],
     ['read', {}, { markdown: '正文', truncated: true }],
+    ['diff', {}, { snapshotId: 's8', markdown: '', truncated: false, reset: false }],
+    ['scroll', { direction: 'down' }, { before: 0, after: 45.5, atBoundary: true }],
+    ['back', {}, { requested: 'back' }],
+    ['reload', {}, { requested: 'reload' }],
+    ['close', {}, { closed: true }],
     ['wait', { ready: true }, { condition: 'ready', elapsedMs: 15 }],
     ['wait', { text: '你好' }, { condition: 'text', elapsedMs: 100 }],
     ['fill', { ref, text: '' }, { matched: true }],

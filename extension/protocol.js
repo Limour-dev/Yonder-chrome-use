@@ -1,10 +1,10 @@
 // Shared by the MV3 worker, Native Host and CLI. Keep this module browser-safe.
 export const VERSION = 1;
 export const MAX_BYTES = 900 * 1024;
-const writes = ['open', 'fill', 'click'];
+const writes = ['open', 'fill', 'click', 'scroll', 'back', 'reload', 'close'];
 
 const messages = {
-  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|snapshot|read|wait|fill|click [参数] [--json]',
+  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|snapshot|read|wait|fill|click|diff|scroll|back|reload|close [参数] [--json]',
   INVALID_RESPONSE: '浏览器返回了无效响应。',
   NOT_CONNECTED: '未连接到扩展，请检查 Chrome、扩展和 Native Host 注册。',
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',
@@ -13,8 +13,10 @@ const messages = {
   BUSY: '请求过多，请稍后再试。',
   BROWSER_ERROR: '浏览器操作失败。',
   TAB_GONE: '目标标签页不存在。',
+  ACTIVE_TAB: '不关闭所在窗口的活动标签页。',
   RESTRICTED_PAGE: '无法访问目标页面。',
   STALE_REF: '页面或元素已变化，请重新获取快照。',
+  NO_BACK_ENTRY: '没有可确认的同源上一页。',
   UNSUPPORTED_ACTION: '目标元素不支持此操作。',
   VALUE_MISMATCH: '输入后回读不匹配。',
   OUTCOME_UNKNOWN: '操作结果未知，请先核实页面状态，不要重复执行。',
@@ -64,7 +66,9 @@ export function validRequest(req) {
     || !Number.isInteger(req.timeoutMs) || req.timeoutMs <= 0 || req.timeoutMs > 60000) return false;
   const p = req.params;
   switch (req.action) {
-    case 'status': case 'tabs': case 'read': return fields(p);
+    case 'status': case 'tabs': case 'read': case 'diff':
+    case 'back': case 'reload': case 'close': return fields(p);
+    case 'scroll': return fields(p, 'direction') && ['up', 'down'].includes(p.direction);
     case 'open': return fields(p, 'url') && validUrl(p.url);
     case 'snapshot': return fields(p, 'interactive') && typeof p.interactive === 'boolean';
     case 'wait': return (fields(p, 'ready') && p.ready === true)
@@ -96,7 +100,13 @@ export function validResponse(res, req) {
       && /^\d+(?:\.\d+){0,3}$/.test(data.extensionVersion) && typeof data.siteAccess === 'boolean';
     case 'tabs': return fields(data, 'tabs') && Array.isArray(data.tabs) && data.tabs.every(validTab);
     case 'open': return fields(data, 'tab') && tabId(data.tab);
-    case 'snapshot': return fields(data, 'tab', 'snapshotId', 'markdown', 'truncated')
+    case 'back': case 'reload': return fields(data, 'tab', 'requested') && data.requested === req.action;
+    case 'close': return fields(data, 'tab', 'closed') && data.closed === true;
+    case 'scroll': return fields(data, 'tab', 'before', 'after', 'atBoundary')
+      && Number.isFinite(data.before) && Number.isFinite(data.after) && typeof data.atBoundary === 'boolean';
+    case 'diff': case 'snapshot': return fields(data, 'tab', 'snapshotId', 'markdown', 'truncated',
+      ...(req.action === 'diff' ? ['reset'] : []))
+      && (req.action !== 'diff' || typeof data.reset === 'boolean')
       && typeof data.snapshotId === 'string' && /^s[a-z0-9]{1,64}$/.test(data.snapshotId)
       && typeof data.markdown === 'string' && typeof data.truncated === 'boolean';
     case 'read': return fields(data, 'tab', 'markdown', 'truncated')

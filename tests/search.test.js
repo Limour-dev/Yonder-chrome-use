@@ -27,7 +27,7 @@ function ref(snapshot, label) {
 }
 
 // Opt-in only. Use a connected test profile; this creates two background tabs.
-test('real Chrome: search, read, controlled fields and invalidation', { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+test('real Chrome: background search, diff, scrolling, history and verified close', { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
   const html = readFileSync(new URL('search.html', import.meta.url));
   const server = createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -43,6 +43,24 @@ test('real Chrome: search, read, controlled fields and invalidation', { skip: pr
   const { tab: b } = await cli('open', url);
   const page = (action, ...args) => cli(action, '--tab', b, ...args);
   await Promise.all([a, b].map(id => cli('wait', '--tab', id, '--ready')));
+  const initial = await page('diff');
+  assert.equal(initial.reset, true);
+  assert.match(initial.markdown, /^# 站内搜索$/m);
+  await assert.rejects(page('back'), /NO_BACK_ENTRY/);
+  const down = await page('scroll', 'down');
+  assert.ok(down.after > down.before);
+  assert.equal(down.atBoundary, false);
+  const bottom = await page('scroll', 'down');
+  assert.equal(bottom.atBoundary, true);
+  assert.equal((await page('scroll', 'down')).after, bottom.after);
+  assert.ok((await page('scroll', 'up')).after < bottom.after);
+  assert.equal((await page('scroll', 'up')).atBoundary, true);
+  const unchanged = await page('diff');
+  assert.notEqual(unchanged.snapshotId, initial.snapshotId);
+  assert.equal(unchanged.reset, false);
+  assert.equal(unchanged.markdown, '');
+  await assert.rejects(page('click', ref(initial, '搜索')), /STALE_REF/);
+  await assert.rejects(page('fill', `@${unchanged.snapshotId}:e1`, 'guess'), /STALE_REF/);
   const old = await page('snapshot');
   assert.match(old.markdown, /^# 站内搜索$/m);
   assert.doesNotMatch(old.markdown, /^@s7:/m);
@@ -63,6 +81,17 @@ test('real Chrome: search, read, controlled fields and invalidation', { skip: pr
   const result = await page('read');
   assert.ok(result.markdown.includes(query));
   assert.match(result.markdown, /提交次数 1/);
+  assert.equal((await page('diff')).reset, true); // Previous snapshot was interactive-only.
+  const full = await page('snapshot');
+  await page('fill', ref(full, '关键词'), '');
+  const changed = await page('diff');
+  assert.equal(changed.reset, false);
+  assert.equal(changed.markdown, `- @${full.snapshotId}:e1 textbox "关键词" nonempty fill\n` +
+    `+ @${changed.snapshotId}:e1 textbox "关键词" empty fill`);
+  await page('fill', `@${changed.snapshotId}:e1`, query);
+  const reversed = await page('diff');
+  assert.equal(reversed.markdown, `- @${changed.snapshotId}:e1 textbox "关键词" empty fill\n` +
+    `+ @${reversed.snapshotId}:e1 textbox "关键词" nonempty fill`);
   const matches = (await page('snapshot')).markdown.match(/^@\S+ link "详情"/gm);
   assert.equal(new Set(matches).size, 2);
   await waiting;
@@ -87,8 +116,21 @@ test('real Chrome: search, read, controlled fields and invalidation', { skip: pr
   await page('click', ref(current, '下一页')).catch(error => assert.match(error.message, /OUTCOME_UNKNOWN/));
   await page('wait', '--text', '第二页');
   await assert.rejects(page('click', ref(current, '搜索')), /STALE_REF/);
+  assert.equal((await page('diff')).reset, true);
+  assert.equal((await page('back')).requested, 'back');
+  await page('wait', '--text', '站内搜索');
+  await assert.rejects(page('click', ref(current, '搜索')), /STALE_REF/);
+  const restored = await page('diff');
+  assert.equal(restored.reset, true);
+  assert.equal((await page('reload')).requested, 'reload');
+  await page('wait', '--text', '重新载入完成');
+  assert.equal((await page('diff')).reset, true);
   const after = (await cli('tabs')).tabs.filter(t => t.tab === a || t.tab === b);
   assert.equal(after.length, 2);
   assert.ok(after.every(t => !t.active));
+  for (const id of [a, b]) {
+    assert.equal((await cli('close', '--tab', id)).closed, true);
+    await assert.rejects(cli('read', '--tab', id), /TAB_GONE/);
+  }
   assert.deepEqual(await active(), before);
 });

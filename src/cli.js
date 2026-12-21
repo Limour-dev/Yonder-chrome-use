@@ -45,7 +45,14 @@ function text(data) {
     return data.tabs.map(({ tab, active, title, url }) =>
       `${active ? '*' : '-'} ${tab} ${JSON.stringify(title)} ${url}`).join('\n');
   }
-  if (data.markdown !== undefined) return data.markdown + (data.truncated ? '\n[已截断]' : '');
+  if (data.markdown !== undefined) {
+    const header = data.reset === undefined ? '' : `[${data.reset ? '完整快照' : '差异'} ${data.snapshotId}]\n`;
+    const body = data.reset === false && !data.markdown ? '没有语义变化。' : data.markdown;
+    return header + body + (data.truncated ? '\n[已截断]' : '');
+  }
+  if (data.before !== undefined) return `滚动位置 ${data.before} → ${data.after} px${data.atBoundary ? ' · 已到边界' : ''}`;
+  if (data.requested) return `已请求${data.requested === 'back' ? '返回' : '刷新'}标签页 ${data.tab}，请核实页面结果。`;
+  if (data.closed) return `标签页 ${data.tab} 已关闭。`;
   if (data.condition) return `${data.condition} 已满足 · ${data.elapsedMs} ms`;
   if (data.matched) return '已填写并回读匹配。';
   if (data.dispatched) return '已派发点击，请核实页面结果。';
@@ -71,7 +78,8 @@ function parse(args, id) {
     req.timeoutMs = parseInt(timeout, 10) * (timeout.endsWith('ms') ? 1 : 1000);
   }
   if (action === 'snapshot') params.interactive ??= false;
-  const keys = action === 'open' ? ['url'] : action === 'fill' ? ['ref', 'text'] : action === 'click' ? ['ref'] : [];
+  const keys = action === 'open' ? ['url'] : action === 'fill' ? ['ref', 'text']
+    : action === 'click' ? ['ref'] : action === 'scroll' ? ['direction'] : [];
   if (keys.length !== rest.length) return;
   for (const [i, key] of keys.entries()) {
     if (Object.hasOwn(params, key)) return;

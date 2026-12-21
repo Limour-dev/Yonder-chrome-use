@@ -20,13 +20,13 @@
 | P2 | `scroll --tab ID up` 或 `scroll --tab ID down` | 前后滚动位置或已到边界 |
 | P2 | `back`、`reload`、`close`（均需 `--tab ID`） | 导航请求状态或经核实已关闭 |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.2.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.3.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
 `wait --ready` 只检查主文档加载状态和可读内容，不保证某个业务结果就绪。`--text` 等待规范化可见文本出现。超时必须有界；默认 15 秒，首版最大 60 秒。等待不得触发重复导航、点击或表单提交。不要基于单个关键词断言站点拒绝访问。
 
-P1 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个成功结果的 `data` 均含 `tab`）：
+P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个成功结果的 `data` 均含 `tab`）：
 
 | 命令 | `params` | `data` 中的额外字段 |
 | --- | --- | --- |
@@ -36,6 +36,14 @@ P1 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个成功
 | `wait` | `{"ready":true}` 或 `{"text":"搜索结果"}` | `condition`（`ready` 或 `text`）、`elapsedMs` |
 | `fill` | `{"ref":"@s7:e1","text":"关键词"}` | `matched: true` |
 | `click` | `{"ref":"@s7:e2"}` | `dispatched: true` |
+| `diff` | `{}` | `snapshotId`、`markdown`、`truncated`、`reset` |
+| `scroll` | `{"direction":"up"}` 或 `{"direction":"down"}` | `before`、`after`（CSS 像素）、`atBoundary`（操作后是否到达指定方向边界） |
+| `back` / `reload` | `{}` | `requested`（`back` 或 `reload`） |
+| `close` | `{}` | `closed: true`（已核实目标 ID 消失） |
+
+`diff` 的 `reset: true` 表示返回当前快照而非补丁；`reset: false` 时 `markdown` 只包含 `- ` 删除行和 `+ ` 新增行，空串表示无语义变化。两种情况都会替换引用。详见[增量观察](semantic-dom.md)。
+
+`back` 仅返回可确认的同源 HTTP(S) 上一页。导航请求已发出不代表页面已加载；请等待目标内容。`close` 仅接受非活动页。`scroll`、`back`、`reload`、`close` 和其他写操作一样，发送后丢失响应时返回 `OUTCOME_UNKNOWN`。
 
 `--timeout` 接受正整数加 `ms` 或 `s`，例如 `500ms`、`15s`。传入以 `-` 开头的填写内容时用 `ycu fill --tab 42 @s7:e1 -- '-test'`。不要将密码等秘密作为命令行参数传递。
 
@@ -79,6 +87,8 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `INVALID_RESPONSE` / `BROWSER_ERROR` | 检查协议版本或浏览器 API 状态 |
 | `INVALID_REQUEST` / `TOO_LARGE` | 修正参数或缩小读取范围 |
 | `TAB_GONE` / `RESTRICTED_PAGE` | 核实页面列表，不自动换成前台标签 |
+| `ACTIVE_TAB` | 不关闭窗口的活动页，不为关闭而切换前台 |
+| `NO_BACK_ENTRY` | 无可确认的同源上一页，核实目标 URL 和当前页面 |
 | `STALE_REF` | 重新快照，核实目标后使用新引用 |
 | `UNSUPPORTED_ACTION` | 检查快照中列出的可用操作；不猜测相近动作 |
 | `VALUE_MISMATCH` | 输入回读不匹配或控件被替换，先核实再决定下一步 |

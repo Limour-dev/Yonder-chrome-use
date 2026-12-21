@@ -3,7 +3,7 @@
 
 ## 连接 Chrome（Linux）
 
-支持查看标签页、后台打开网页、读取正文、等待内容、按快照引用填写和点击。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
+支持查看标签页、后台打开网页、读取正文和差异、等待内容、按快照引用填写和点击，以及滚动、返回、刷新和关闭后台页。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
 
 1. 在 `chrome://extensions` 开启开发者模式，选择「加载已解压的扩展程序」，加载本仓库的 `extension/`。复制扩展 ID，确认站点访问权限为「在所有网站上」。
 2. 在仓库根目录运行 `node native/register.js 扩展ID`，将「扩展ID」替换为上一步复制的 32 个字母。脚本只为当前用户注册 Native Host，不启动 Chrome。
@@ -23,7 +23,7 @@ ln -s "$PWD/src/cli.js" ~/.local/bin/ycu
 
 ## 后台搜索
 
-从 0.1 升级时，在 `chrome://extensions` 重新加载扩展并确认 `scripting` 权限，执行 `ycu status --json` 确认扩展版本为 `0.2.0`。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status --json` 确认扩展版本为 `0.3.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search --json
@@ -37,7 +37,19 @@ ycu read --tab 42
 
 `snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。仅处理 HTTP(S) 主文档的普通 DOM。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
 
-开发测试：`node --test` 默认只用临时目录和模拟的 Chrome API。已连接**独立测试 Profile** 时，运行 `YCU_TEST_CHROME=1 node --test tests/search.test.js` 实测完整链路。测试仅在回环地址临时提供 [测试页](tests/search.html)，会留下两个后台标签页。
+## 查看变化和管理后台页
+
+```bash
+ycu snapshot --tab 42
+ycu scroll --tab 42 down
+ycu diff --tab 42 --json
+```
+
+`scroll` 向下或向上（`up`）滚动约九成视口，报告前后位置及是否到达边界。`diff` 将当前页面与上次 `snapshot` 或 `diff` 时的页面比较，忽略引用编号变化。每次都会更新引用，即使差异为空。没有可比基线（例如上次用了 `-i`）时，返回完整快照并标记 `reset: true`。
+
+`ycu back --tab 42` 只返回可确认的同源上一页。`ycu reload --tab 42` 请求刷新。导航后用 `wait --text` 和 `read` 核实实际内容。`ycu close --tab 42` 拒绝关闭窗口的活动页，成功表示已核实目标消失。
+
+开发测试：`node --test` 默认只用临时目录和模拟的 Chrome API。已连接**独立测试 Profile** 时，运行 `YCU_TEST_CHROME=1 node --test tests/search.test.js` 实测完整链路。测试仅在回环地址临时提供 [测试页](tests/search.html)，成功时关闭本次创建的两个后台标签页。
 
 ## 开启自动开发
 

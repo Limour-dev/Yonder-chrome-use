@@ -64,6 +64,19 @@ async function run(req, api, start) {
       if (action !== 'wait') return failure(id, params.ref ? 'STALE_REF' : 'BROWSER_ERROR');
     } else {
       if (!publicUrl(current.url)) return failure(id, 'RESTRICTED_PAGE');
+      if (Date.now() >= deadline) break;
+      if (action === 'reload') {
+        await api.tabs.reload(tab);
+        return success(id, { tab, requested: action });
+      }
+      if (action === 'close') {
+        if (current.active !== false) return failure(id, 'ACTIVE_TAB');
+        await api.tabs.remove(tab);
+        // Never infer closure from a missing URL or a failed lookup.
+        const remaining = await api.tabs.query({}).catch(() => null);
+        if (!remaining || remaining.some(t => t.id === tab)) return failure(id, 'OUTCOME_UNKNOWN');
+        return success(id, { tab, closed: true });
+      }
       let result;
       try {
         result = await pageCommand(req, api, current.url, deadline);

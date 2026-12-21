@@ -1,10 +1,14 @@
 (() => {
   if (typeof globalThis.ycu === 'function') return;
-  const { normalize, visible, text, describe, extract } = globalThis.ycuSemantic;
+  const { normalize, visible, text, describe, extract, diff } = globalThis.ycuSemantic;
   let refs = new Map();
+  let baseline;
   // A restored history entry can have the very same Element objects.
   for (const event of ['pagehide', 'popstate', 'hashchange']) {
-    addEventListener(event, () => refs.clear(), true);
+    addEventListener(event, () => {
+      refs.clear();
+      baseline = undefined;
+    }, true);
   }
 
   function identity(node, info) {
@@ -18,7 +22,7 @@
     return node.parentElement.closest('tr,li,article,section,form,[role=row],[data-id]') ?? node.parentElement;
   }
 
-  function snapshot(interactive, deadline) {
+  function snapshot(interactive, deadline, incremental = false) {
     const snapshotId = 's' + Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join('');
     const next = new Map();
     const contexts = new Map();
@@ -30,9 +34,37 @@
       return ref;
     }
     const result = extract(document.body, register, interactive);
+    const comparable = !interactive && !result.truncated;
+    const patch = incremental && comparable && baseline?.url === location.href
+      ? diff(baseline.markdown, result.markdown) : null;
+    // A snapshot ID is public. Do not accept guessed indices for controls
+    // omitted from a patch or cut off by the output limit.
+    if (patch !== null || result.truncated) {
+      const shown = new Set();
+      const pattern = patch !== null ? /^\+ (@\S+) /gm : /^(@\S+) /gm;
+      for (const match of (patch ?? result.markdown).matchAll(pattern)) shown.add(match[1]);
+      for (const key of next.keys()) if (!shown.has(key)) next.delete(key);
+    }
     if (Date.now() >= deadline) return { error: 'TIMEOUT' };
     refs = next;
-    return { data: { snapshotId, ...result } };
+    baseline = comparable ? { url: location.href, markdown: result.markdown } : undefined;
+    const data = { snapshotId, ...result };
+    if (incremental) {
+      data.reset = patch === null;
+      data.markdown = patch ?? result.markdown;
+    }
+    return { data };
+  }
+
+  function scroll(direction) {
+    const root = document.scrollingElement;
+    if (!root) return { error: 'UNSUPPORTED_ACTION' };
+    const down = direction === 'down';
+    const before = scrollY;
+    scrollBy({ top: innerHeight * (down ? 0.9 : -0.9), behavior: 'instant' });
+    const after = scrollY;
+    const atBoundary = down ? after + root.clientHeight >= root.scrollHeight - 1 : after <= 1;
+    return { data: { before, after, atBoundary } };
   }
 
   async function perform(action, params, deadline) {
@@ -64,6 +96,18 @@
     if (location.href !== url) return { error: 'STALE_REF' };
     switch (action) {
       case 'snapshot': return snapshot(params.interactive, deadline);
+      case 'diff': return snapshot(false, deadline, true);
+      case 'scroll': return scroll(params.direction);
+      case 'back': {
+        // The browser Back button may skip entries created without a user
+        // gesture. Traverse exactly one step, only to a known same-origin URL.
+        const entry = globalThis.navigation?.currentEntry;
+        const previous = entry && navigation.entries()[entry.index - 1];
+        if (!previous?.url || !/^https?:\/\//i.test(previous.url)
+          || new URL(previous.url).origin !== location.origin) return { error: 'NO_BACK_ENTRY' };
+        history.back();
+        return { data: { requested: 'back' } };
+      }
       case 'read': {
         const main = [...document.querySelectorAll('main,[role=main]')].find(visible);
         return { data: extract(main ?? document.body) };

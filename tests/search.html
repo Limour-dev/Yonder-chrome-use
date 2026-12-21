@@ -1,6 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>YCU 本地搜索 🔎</title>
+<style>body { min-height: 250vh; } html { scroll-behavior: smooth; }</style>
 <nav>正文以外</nav>
 <main>
   <h1>站内搜索</h1>
@@ -49,4 +50,7 @@
   get('rename').onclick = () => { get('target').textContent = '新目标'; };
   get('reuse').onclick = () => { document.querySelector('article h2').textContent = '记录乙'; };
   if (location.search) document.querySelector('h1').textContent = '第二页';
+  if (performance.getEntriesByType('navigation')[0].type === 'reload') {
+    document.querySelector('h1').textContent = '重新载入完成';
+  }
 </script>

@@ -138,3 +138,48 @@ test('lost renderer reply after click is ambiguous and is never replayed', async
   assert.doesNotMatch(JSON.stringify(result), /private/);
   assert.equal(count, 1);
 });
+
+test('reload and verified close target only the checked ID, without page injection', async () => {
+  const browser = api([]);
+  const calls = [];
+  const current = { id: 1, url: 'https://example.org/', active: false };
+  browser.tabs.get = async () => current;
+  for (const method of ['reload', 'remove']) {
+    browser.tabs[method] = async tab => calls.push([method, tab]);
+  }
+  assert.deepEqual((await handle({ ...read, action: 'reload' }, browser)).data, { tab: 1, requested: 'reload' });
+  const close = { ...read, action: 'close' };
+  current.active = true;
+  assert.equal((await handle(close, browser)).error.code, 'ACTIVE_TAB');
+  current.active = false;
+  current.pendingUrl = 'https://example.org/next';
+  assert.equal((await handle(close, browser)).error.code, 'BROWSER_ERROR');
+  delete current.pendingUrl;
+  assert.deepEqual((await handle(close, browser)).data, { tab: 1, closed: true });
+  assert.deepEqual(calls, [['reload', 1], ['remove', 1]]);
+});
+
+test('close requires positive verification, not a hidden URL or a failed query', async () => {
+  const browser = api([{ id: 1 }]);
+  browser.tabs.get = async id => ({ id, url: 'https://example.org/', active: false });
+  let removed = 0;
+  browser.tabs.remove = async () => { removed++; };
+  const close = { ...read, action: 'close' };
+  assert.equal((await handle(close, browser)).error.code, 'OUTCOME_UNKNOWN');
+  browser.tabs.query = async () => { throw new Error(); };
+  assert.equal((await handle(close, browser)).error.code, 'OUTCOME_UNKNOWN');
+  assert.equal(removed, 2);
+});
+
+test('a delayed target check cannot close a tab after timeout', async () => {
+  const gate = Promise.withResolvers();
+  const browser = api([]);
+  browser.tabs.get = () => gate.promise;
+  let removed = false;
+  browser.tabs.remove = async () => { removed = true; };
+  const result = await handle({ ...read, action: 'close', timeoutMs: 25 }, browser);
+  assert.equal(result.error.code, 'OUTCOME_UNKNOWN');
+  gate.resolve({ id: 1, url: 'https://example.org/', active: false });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(removed, false);
+});
