@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lineDecoder, nativeDecoder, nativeFrame } from '../src/protocol.js';
-import { MAX_BYTES, validRequest, validResponse } from '../extension/protocol.js';
+import { failure, lostReply, MAX_BYTES, validRequest, validResponse } from '../extension/protocol.js';
 
 const req = { v: 1, id: 'r1', action: 'tabs', params: {}, timeoutMs: 1000 };
 const message = { title: '检索\n🦊' };
@@ -73,6 +73,30 @@ test('request and response fields are checked per action', () => {
   assert.equal(validResponse({ ...res, error: {} }, req), false);
   const tab = { tab: 1, title: 'test', active: true, url: 'https://example.org/?token=a' };
   assert.equal(validResponse({ ...res, data: { tabs: [tab] } }, req), false);
+});
+
+test('stable v1 error codes round-trip and only writes map a lost reply to an unknown outcome', () => {
+  const codes = [
+    'INVALID_REQUEST', 'INVALID_RESPONSE', 'NOT_CONNECTED', 'PERMISSION_DENIED', 'TOO_LARGE', 'DOM_LIMIT',
+    'SCREENSHOT_DISABLED', 'BACKGROUND_CAPTURE_DISABLED', 'SCREENSHOT_FAILED', 'SCREENSHOT_FILE_ERROR',
+    'SCRIPT_FILE_ERROR', 'USER_SCRIPTS_DISABLED', 'SCRIPT_ERROR', 'INVALID_RESULT', 'TIMEOUT', 'BUSY',
+    'BROWSER_ERROR', 'TAB_GONE', 'ACTIVE_TAB', 'RESTRICTED_PAGE', 'STALE_REF', 'INVALID_SCOPE', 'STALE_CURSOR',
+    'NO_BACK_ENTRY', 'UNSUPPORTED_ACTION', 'VALUE_MISMATCH', 'OUTCOME_UNKNOWN',
+  ];
+  for (const code of codes) {
+    const reply = failure(req.id, code);
+    assert.equal(reply.error.code, code);
+    assert.ok(validResponse(reply, req), code);
+  }
+  // A CLI report is not a Native Messaging reply.
+  assert.ok(!validResponse({ ...failure(req.id, 'TIMEOUT'), error: { code: 'DOCTOR_FAILED', message: '' } }, req));
+  for (const action of ['doctor', 'status', 'tabs', 'find', 'read', 'snapshot', 'diff', 'wait', 'screenshot']) {
+    assert.equal(lostReply({ ...req, action }, 'TIMEOUT').error.code, 'TIMEOUT', action);
+  }
+  for (const action of ['open', 'fill', 'select', 'check', 'uncheck', 'press', 'hover', 'click', 'scroll',
+    'run', 'back', 'reload', 'close']) {
+    assert.equal(lostReply({ ...req, action }, 'TIMEOUT').error.code, 'OUTCOME_UNKNOWN', action);
+  }
 });
 
 test('error text can change, but code, types, envelope and request identity must match', () => {
@@ -251,4 +275,8 @@ test('paged reads validate limits, cursors and progress independently of legacy 
     { nextCursor: cursor, markdown: 'abc' }, { nextCursor: cursor, markdown: '' }]) assert.ok(!valid(fields));
   assert.ok(!valid({ nextCursor: cursor }, { cursor }));
   assert.ok(!valid({ nextCursor: cursor }, {}));
+  for (const params of [{}, { frames: true }]) {
+    assert.ok(valid({ markdown: '文'.repeat(120000) }, params));
+    assert.ok(!valid({ markdown: '文'.repeat(120001) }, params));
+  }
 });

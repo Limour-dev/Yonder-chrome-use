@@ -44,9 +44,17 @@ CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JS
 
 启动器 `~/.ycu/chrome-host` 固定 Node 和 Skill 的绝对路径。路径或扩展 ID 变化后重新注册并重载扩展。卸载时先移除扩展，再删除注册脚本打印的清单文件、启动器、`~/.local/bin/ycu` 软链接和 Skill。参见[权限与信任边界](doc/architecture.md)。
 
+### 升级到 1.0.0
+
+1. 同步更新整个 Skill，不混用不同版本的 CLI、Host 和扩展。Node 或 Skill 路径、扩展 ID 变化时重新注册。需要截图时按原选择重新配置，更新可能还原默认权限。
+2. 在 `chrome://extensions` 重新加载扩展以重启 Host，确认全站授权。从 0.1 升级还需确认 `scripting` 权限。
+3. 用 `ycu doctor` 核对基础项，`ycu status` 应显示扩展 `1.0.0`、协议 `v1`。重新列出标签页并获取快照；不要复用升级前的引用或游标。
+
+[稳定契约](doc/protocol.md#稳定范围与兼容性)覆盖 Linux 版命令和 JSON 接口。Markdown 面向人阅读，自动化按 `--json` 的字段和错误码处理。
+
 ## 后台搜索
 
-升级时同步更新整个 Skill，在 `chrome://extensions` 重新加载扩展以重启 Host，执行 `ycu status` 确认扩展版本为 `0.13.0`。旧 Host 或扩展会拒绝带新截止时间字段的请求。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search --wait --timeout 15s

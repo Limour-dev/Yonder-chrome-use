@@ -215,7 +215,7 @@ export function validResponse(res, req) {
       const paged = limit !== undefined || previous !== undefined;
       if (!fields(data, 'tab', 'markdown', 'truncated', ...(paged ? ['nextCursor'] : []))
         || typeof data.markdown !== 'string' || typeof data.truncated !== 'boolean') return false;
-      if (!paged) return true;
+      if (!paged) return data.markdown.length <= 120000;
       return data.markdown.length <= (limit ?? 120000)
         && (data.markdown.length > 0 || (!previous && !data.truncated))
         && (data.nextCursor === null || (data.truncated && cursor(data.nextCursor) && data.nextCursor !== previous));

@@ -25,6 +25,8 @@ ycu status
 2. 经用户同意后，在本文件所在目录用实际 ID（32 个 a–p 字母）执行 `node scripts/register.js "$EXTENSION_ID"`，为当前用户注册 Native Host。
 3. 请用户重新加载扩展，再执行 `ycu status`。Skill 或 Node 路径、扩展 ID 改变时需重新注册。
 
+升级时同步更新整个 Skill 并重载扩展；用 `ycu doctor` 核对本地和运行版本，重新 `tabs`、`snapshot`，不沿用旧引用或分页游标。脚本调用按 `--json` 的 `ok` 和 `error.code` 分支，不解析中文提示。
+
 ## 操作流程
 
 1. 用 `ycu status` 确认连接和全站授权。未连接或未授权时记录状态，不启动浏览器或修改权限。

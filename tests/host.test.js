@@ -128,6 +128,38 @@ test('CLI errors return one JSON object, correct exit code and no implicit launc
   assert.equal(existsSync(directory), false);
 });
 
+test('stable CLI v1 preserves literal values, timeout bounds, JSON fields and exit codes', async t => {
+  const { start, socket, cli } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const created = Date.now();
+  const fill = cli('--json', 'fill', '--tab', '0', '@s7:e1', '--', '--json');
+  await waitFor(() => host.frames.length === 1);
+  const { id, deadlineMs } = host.frames[0];
+  assert.deepEqual(host.frames[0], { v: 1, id, action: 'fill', tab: 0, params: { ref: '@s7:e1', text: '--json' },
+    timeoutMs: 15000, deadlineMs });
+  assert.ok(deadlineMs >= created + 15000 && deadlineMs <= Date.now() + 15000);
+  const reply = { v: 1, id, ok: true, data: { tab: 0, matched: true } };
+  host.stdin.write(nativeFrame(reply));
+  const result = await fill;
+  assert.equal(result.code, 0);
+  assert.equal(result.err, '');
+  assert.deepEqual(JSON.parse(result.out), reply);
+  const waiting = cli('wait', '--tab', '2147483647', '--ready', '--timeout', '60s', '--json');
+  await waitFor(() => host.frames.length === 2);
+  const wait = host.frames[1];
+  assert.equal(wait.timeoutMs, 60000);
+  host.stdin.write(nativeFrame({ v: 1, id: wait.id, ok: false, error: { code: 'INVALID_REQUEST', message: '' } }));
+  assert.equal((await waiting).code, 1); // A remote rejection is not a CLI usage error.
+  for (const args of [['tabs', '--timeout', '1s'], ['read', '--tab', '2147483648'],
+    ['wait', '--tab', '0', '--ready', '--timeout', '60001ms']]) {
+    const invalid = await cli('--json', ...args);
+    assert.equal(invalid.code, 2);
+    assert.equal(JSON.parse(invalid.out).error.code, 'INVALID_REQUEST');
+  }
+  assert.equal(host.frames.length, 2);
+});
+
 test('doctor preserves local findings offline, never repairs or executes files', async t => {
   const { home, directory, socket, cli, register } = sandbox(t);
   const offline = await cli('doctor', '--json');

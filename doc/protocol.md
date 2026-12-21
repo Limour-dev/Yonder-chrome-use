@@ -4,6 +4,15 @@
 
 约定：命令名 `ycu`。默认在 stdout 输出简洁的 Markdown，除诊断报告和批量查询的逐页错误外，错误以 `错误码: 消息` 写入 stderr。仅显式加 `--json` 时，stdout 输出一个完整的 JSON 响应（包括错误）。所有针对已有页面的命令必须显式指定 `--tab ID`（批量查询用 `--tabs ID,ID,…`），没有隐式「最近使用页」。
 
+## 稳定范围与兼容性
+
+1.0.0 稳定范围是 Linux 上的单用户、单普通 Chrome Profile、Node.js 22+ 及下表全部命令。`run` 和两种截图仍需各自的可选能力。稳定接口包括命令参数、JSON 字段含义、错误码、退出码、截止时间和引用规则，不包括提示文案、Markdown 排版、页面内容或网站的业务结果。产品版本与传输协议版本独立，1.0.0 沿用 `v:1`。
+
+- **参数**：标签页 ID 为 0–2147483647 的十进制整数；不接受重复选项、未知字段或没有目标的页面命令。`-i` 等价于 `--interactive`。`--` 后按位置参数处理，例如传入字面量 `--json`。所有命令默认 15 秒，只有 `wait`、`run`、`open --wait`、`batch` 接受 `--timeout`（1–60000 毫秒）。
+- **结果**：JSON 成功为 `{v,id,ok:true,data}`，失败为 `{v,id,ok:false,error:{code,message}}`。诊断和批量查询运行失败仍可含 `data`；已创建页面的等待错误含 `error.tab`。`0` 表示成功，`2` 表示 CLI 参数错误或本地 `SCRIPT_FILE_ERROR`，其他错误为 `1`，包括远端 `INVALID_REQUEST` 和文件超限。CLI 组合输出不可直接当作传输响应。
+- **引用**：只使用该标签页当前主文档最近一次成功 `snapshot`、控件 `find` 或 `diff` 中实际列出的新引用。即使无匹配或无变化也替换整组引用；差异中的删除行不可操作。`read`、正文 `find`、`wait` 和截图不替换引用。动作前复核节点、范围、上下文和状态；操作后页面可能已变。导航、同文档历史项变化和换文档都会使旧引用和分页游标失效。响应丢失后先重新观察，不自动重放写操作。
+- **升级**：保留旧 v1 中仍符合本表的请求形状，包括省略 `deadlineMs` 的请求，不承诺跨版本混装。0.9.1 前的端点不识别截止时间，早于 0.13.0 的端点不支持 `doctor`；未知动作、字段和错误码不会被静默忽略。按[升级步骤](../README.md#升级到-100)同步更新后重新握手。
+
 ## 命令面
 
 | 阶段 | 命令 | 成功结果 |
@@ -36,7 +45,7 @@
 | I2 | `scroll --tab ID --ref REF` | 按引用滚动，返回目标相对视口的位置；与 `up`、`down` 互斥 |
 | I3 | `hover --tab ID REF` | 派发合成悬浮事件；菜单是否出现另查 |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.13.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"1.0.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
@@ -138,7 +147,7 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 {"v":1,"id":"r2","ok":false,"error":{"code":"STALE_REF","message":"页面或元素已变化，请重新获取快照。"}}
 ```
 
-示例 ID 为缩写。CLI 在连接失败时也产生相同格式的错误。退出码：`0` 命令成功，`2` 参数错误，`1` 其他错误。调用方按 `error.code` 分支，不解析中文描述。
+示例 ID 为缩写。CLI 在连接失败时也产生相同格式的错误。退出码：`0` 命令成功，`2` CLI 参数或脚本文件错误，`1` 其他错误。调用方按 `error.code` 分支，不解析中文描述。
 
 在传输协议中，错误响应的 `error` 严格包含 `code` 和 `message` 两个字符串。Host 和 CLI 只接受已知错误码，按各自版本的错误码表重新生成提示，不比较或透传收到的文案。未知码或畸形响应按 `INVALID_RESPONSE` 处理；已发出的写操作无法确认结果时仍用 `OUTCOME_UNKNOWN`。
 
