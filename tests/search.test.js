@@ -38,6 +38,30 @@ async function serve(t, handler) {
   return `http://127.0.0.1:${server.address().port}/`;
 }
 
+test('real Chrome: wait follows redirects to a form, ignores hidden controls and never matches values',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => {
+      if (req.url === '/form') return res.end(`
+        <form><input type="search" value="never-print-search"><input type="submit" value="提交"></form>`);
+      if (req.url === '/hidden') return res.end(`
+        <input type="hidden"><div hidden><input></div><button style="opacity:0">隐藏按钮</button>`);
+      if (req.url === '/blank') return res.end('<body></body>');
+      const next = req.url === '/' ? '/redirect' : '/form';
+      res.end(`<script>setTimeout(() => location.replace('${next}'), 150)</script>`);
+    });
+    const { tab } = await cli('open', origin);
+    assert.equal((await cli('wait', '--tab', tab, '--ready')).condition, 'ready');
+    const snapshot = await cli('snapshot', '--tab', tab, '-i');
+    assert.match(snapshot.markdown, /textbox/);
+    await assert.rejects(cli('wait', '--tab', tab, '--text', 'never-print-search', '--timeout', '500ms'), /TIMEOUT/);
+    await cli('close', '--tab', tab);
+    for (const path of ['blank', 'hidden']) {
+      const { tab } = await cli('open', origin + path);
+      await assert.rejects(cli('wait', '--tab', tab, '--ready', '--timeout', '700ms'), /TIMEOUT/);
+      await cli('close', '--tab', tab);
+    }
+  });
+
 test('real Chrome: screenshot captures the requested background surface without activating it',
   { skip: process.env.YCU_TEST_CHROME !== '1' || process.env.YCU_TEST_SCREENSHOT !== '1' }, async t => {
     const origin = await serve(t, (req, res) => res.end(`

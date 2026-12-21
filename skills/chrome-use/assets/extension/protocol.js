@@ -71,7 +71,9 @@ const cursor = value => typeof value === 'string' && /^c[0-9a-f]{32}$/.test(valu
 
 export function validRequest(req) {
   const page = !['status', 'tabs', 'open'].includes(req?.action);
-  if (!fields(req, 'v', 'id', 'action', 'params', 'timeoutMs', ...(page ? ['tab'] : []))
+  const timed = Object.hasOwn(req ?? {}, 'deadlineMs');
+  if (!fields(req, 'v', 'id', 'action', 'params', 'timeoutMs', ...(timed ? ['deadlineMs'] : []), ...(page ? ['tab'] : []))
+    || (timed && (!Number.isSafeInteger(req.deadlineMs) || req.deadlineMs <= 0))
     || req.v !== VERSION || !validId(req.id) || (page && !tabId(req.tab))
     || !Number.isInteger(req.timeoutMs) || req.timeoutMs <= 0 || req.timeoutMs > 60000) return false;
   const p = req.params;
@@ -100,6 +102,12 @@ export function validRequest(req) {
   }
 }
 
+// Legacy v1 senders supply only a duration. A remote deadline can shorten,
+// but never extend, the local maximum measured from receipt.
+export function deadlineFor(req, start) {
+  return Math.min(req.deadlineMs ?? Infinity, start + req.timeoutMs);
+}
+
 function validTab(tab) {
   return fields(tab, 'tab', 'title', 'url', 'active')
     && tabId(tab.tab) && typeof tab.title === 'string'
@@ -125,12 +133,18 @@ export function validImage(image, format) {
     : format === 'jpeg' && bytes.startsWith('\xff\xd8\xff') && bytes.endsWith('\xff\xd9');
 }
 
+// Error codes are protocol data. Render the receiving version's own copy.
+export function localResponse(res, req) {
+  if (!validResponse(res, req)) return lostReply(req, 'INVALID_RESPONSE');
+  return res.ok ? res : failure(req.id, res.error.code);
+}
+
 export function validResponse(res, req) {
   if (res?.v !== VERSION || res.id !== req.id) return false;
   if (res.ok === false) {
     return fields(res, 'v', 'id', 'ok', 'error') && fields(res.error, 'code', 'message')
       && typeof res.error.code === 'string' && Object.hasOwn(messages, res.error.code)
-      && res.error.message === messages[res.error.code];
+      && typeof res.error.message === 'string';
   }
   if (res.ok !== true || !fields(res, 'v', 'id', 'ok', 'data')) return false;
   const { data } = res;

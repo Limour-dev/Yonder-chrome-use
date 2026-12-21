@@ -27,9 +27,9 @@ ycu status
 
 1. 用 `ycu status` 确认连接和全站授权。未连接或未授权时记录状态，不启动浏览器或修改权限。
 2. 用 `ycu tabs` 核对已有目标，或用 `ycu open 'https://example.org/search'` 打开新后台页。记录返回的标签页 ID。不要根据活动页猜目标；不切换前台。
-3. `ycu wait --tab 42 --ready` 等主文档可读。`ycu read --tab 42` 查正文；`ycu snapshot --tab 42` 查看上下文和控件；`-i` 只列控件。同名目标先核对所在段落。
+3. `ycu wait --tab 42 --ready` 等主文档结束 `loading` 并出现正文或可见控件。重定向时继续等待原标签页。`ycu read --tab 42` 查正文；`ycu snapshot --tab 42` 查看上下文和控件；`-i` 只列控件。同名目标先核对所在段落。
 4. 仅使用该页最近快照生成且列出相应动作的引用。例如 `ycu fill --tab 42 @s7:e1 'Rust 数据库'`，回读匹配后再 `ycu click --tab 42 @s7:e2`。示例 ID 和引用须替换为实际返回值。不要把密码或令牌作为命令行参数。
-5. 「已派发点击」不代表提交成功。用 `ycu wait --tab 42 --text '搜索结果' --timeout 15s` 和 `ycu read --tab 42` 核对查询词和结果。等待和读取不替换引用；重新快照会替换引用。
+5. 「已派发点击」不代表提交成功。用 `ycu wait --tab 42 --text '搜索结果' --timeout 15s` 和 `ycu read --tab 42` 核对查询词和结果。`--text` 不匹配输入值；超时预算包含连接、传输、排队和探测。等待和读取不替换引用；重新快照会替换引用。
 
 设置选中状态时优先用 `ycu check --tab 42 @s7:e1`（原生复选框或单选按钮）或 `ycu uncheck --tab 42 @s7:e1`（仅复选框），而不是 `click` 切换。只用快照列出的动作，状态已匹配时不会再次点击。切换单选按钮直接 `check` 目标项。状态改变后取新快照，核实 `checked`、`unchecked` 和页面结果。
 

@@ -22,7 +22,8 @@ function documentWith(data) {
     runInNewContext(readFileSync(path, 'utf8'), context);
   }
   const read = (params = {}) => context.ycu('read', params, location.href, now + 1000);
-  return { document: context.document, body, location, events, read, expire() { now += 300_000; } };
+  const wait = params => context.ycu('wait', params, location.href, now + 1000).data.satisfied;
+  return { document: context.document, body, location, events, read, wait, expire() { now += 300_000; } };
 }
 
 test('continuations use frozen text, retry the last response and reject superseded positions', () => {
@@ -90,6 +91,31 @@ function framed(...children) {
     },
   };
 }
+
+test('ready requires a non-loading document and visible text or a control, not an input value', () => {
+  const { document, wait } = documentWith('');
+  const body = framed().contentDocument.body;
+  document.body = body;
+  body.querySelectorAll = () => body.childNodes;
+  const ready = () => wait({ ready: true });
+  document.readyState = 'complete';
+  assert.equal(ready(), false);
+  const input = {
+    nodeType: 1, localName: 'input', type: 'search', value: 'private', ownerDocument: document,
+    isConnected: true, parentElement: body, getAttribute: () => null, getClientRects: () => [],
+    matches: selector => selector.split(',').includes('input'),
+  };
+  body.childNodes.push(input);
+  assert.equal(ready(), false);
+  input.getClientRects = () => [{}];
+  document.readyState = 'loading';
+  assert.equal(ready(), false);
+  document.readyState = 'interactive';
+  assert.equal(ready(), true);
+  assert.equal(wait({ text: 'private' }), false);
+  body.childNodes.push({ nodeType: 3, data: '搜索  结果' });
+  assert.equal(wait({ text: '搜索 结果' }), true);
+});
 
 test('frame traversal is opt-in and skips unavailable, unready and foreign documents', () => {
   const { document, read } = documentWith('');

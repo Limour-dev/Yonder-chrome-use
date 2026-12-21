@@ -128,12 +128,76 @@ test('CLI errors return one JSON object, correct exit code and no implicit launc
   assert.equal(existsSync(directory), false);
 });
 
+test('Host and CLI each replace foreign error copy before emitting JSON or text', async t => {
+  const { start, socket, call, cli, skill } = sandbox(t);
+  const path = join(skill, 'assets/extension/protocol.js');
+  const local = '目标标签页不存在。';
+  const foreign = 'foreign\n\x1b[2J';
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const pending = call('missing');
+  const reply = id => nativeFrame({ v: 1, id, ok: false, error: { code: 'TAB_GONE', message: foreign } });
+  await waitFor(() => host.frames.length === 1);
+  host.stdin.write(reply('missing'));
+  assert.deepEqual((await pending).error, { code: 'TAB_GONE', message: local });
+
+  // Simulate a CLI upgrade while the Host still has its original messages loaded.
+  writeFileSync(path, readFileSync(path, 'utf8').replace(local, '本地提示'));
+  const json = cli('tabs', '--json');
+  await waitFor(() => host.frames.length === 2);
+  host.stdin.write(reply(host.frames[1].id));
+  assert.deepEqual(JSON.parse((await json).out).error, { code: 'TAB_GONE', message: '本地提示' });
+  const text = cli('tabs');
+  await waitFor(() => host.frames.length === 3);
+  host.stdin.write(reply(host.frames[2].id));
+  assert.deepEqual(await text, { code: 1, out: '', err: 'TAB_GONE: 本地提示\n' });
+});
+
+test('Host preserves a shortened deadline and never forwards an expired write', { timeout: 4000 }, async t => {
+  const { start, socket } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  async function send(id, deadlineMs) {
+    const client = createConnection(socket);
+    client.write(JSON.stringify({ v: 1, id, action: 'reload', tab: 1, params: {}, timeoutMs: 15000, deadlineMs }) + '\n');
+    let text = '';
+    for await (const chunk of client) text += chunk;
+    return JSON.parse(text);
+  }
+  assert.equal((await send('expired', Date.now() - 1)).error.code, 'TIMEOUT');
+  const deadline = Date.now() + 300;
+  const pending = send('sent', deadline);
+  await waitFor(() => host.frames.length === 1);
+  assert.equal(host.frames[0].id, 'sent');
+  assert.equal(host.frames[0].deadlineMs, deadline);
+  assert.equal((await pending).error.code, 'OUTCOME_UNKNOWN');
+  assert.equal(host.frames.length, 1);
+});
+
+test('a write buffered while Host is suspended cannot run after CLI timeout', async t => {
+  const { start, socket, home, cli, call } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const path = join(home, 'task.js');
+  writeFileSync(path, 'return true;');
+  host.kill('SIGSTOP');
+  const result = await cli('run', '--tab', '7', path, '--timeout', '300ms', '--json');
+  assert.equal(JSON.parse(result.out).error.code, 'OUTCOME_UNKNOWN');
+  host.kill('SIGCONT');
+  const ping = call('resumed');
+  await waitFor(() => host.frames.some(req => req.id === 'resumed'));
+  host.stdin.write(nativeFrame({ v: 1, id: 'resumed', ok: true, data: { tabs: [] } }));
+  assert.ok((await ping).ok);
+  assert.deepEqual(host.frames.map(req => req.action), ['tabs']);
+});
+
 test('duplicate IDs, invalid responses, timeouts, late replies and native EOF do not replay requests', async t => {
   const { start, socket, call } = sandbox(t);
   const host = start();
   await waitFor(() => existsSync(socket));
   const first = call('same');
   await waitFor(() => host.frames.length === 1);
+  assert.ok(host.frames[0].deadlineMs <= Date.now() + 2000); // legacy duration-only request
   assert.equal((await call('same')).error.code, 'INVALID_REQUEST');
   host.stdin.write(nativeFrame({ v: 1, id: 'same', ok: true, data: { tabs: 4 } }));
   assert.equal((await first).error.code, 'INVALID_RESPONSE');
@@ -244,7 +308,8 @@ test('screenshot keeps paths local, rejects invalid images and creates only new 
     const pending = cli('screenshot', '--tab', '7', path, ...(json ? ['--json'] : []));
     await waitFor(() => host.frames.length === 1);
     const req = host.frames.shift();
-    assert.deepEqual(req, { v: 1, id: req.id, action: 'screenshot', tab: 7, params: { format: 'png' }, timeoutMs: 15000 });
+    assert.deepEqual(req, { v: 1, id: req.id, action: 'screenshot', tab: 7, params: { format: 'png' },
+      timeoutMs: 15000, deadlineMs: req.deadlineMs });
     host.stdin.write(nativeFrame({ v: 1, id: req.id, ok: true, data: { tab: 7, image: payload } }));
     const { out, err, code } = await pending;
     assert.equal(err, '');
@@ -289,7 +354,8 @@ test('run reads bounded UTF-8 source locally, prints Markdown and treats disconn
   const pending = cli(...args);
   await waitFor(() => host.frames.length === 1);
   const req = host.frames[0];
-  assert.deepEqual(req, { v: 1, id: req.id, action: 'run', tab: 7, params: { code }, timeoutMs: 3000 });
+  assert.ok(req.deadlineMs > Date.now() && req.deadlineMs <= Date.now() + 3000);
+  assert.deepEqual(req, { v: 1, id: req.id, action: 'run', tab: 7, params: { code }, timeoutMs: 3000, deadlineMs: req.deadlineMs });
   const data = { tab: 7, result: { x: '测试 🦊' } };
   host.stdin.write(nativeFrame({ v: 1, id: req.id, ok: true, data }));
   assert.deepEqual(await pending, { code: 0, out: '- x: 测试 🦊\n', err: '' });

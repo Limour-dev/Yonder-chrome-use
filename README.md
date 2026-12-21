@@ -44,7 +44,7 @@ CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JS
 
 ## 后台搜索
 
-升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status` 确认扩展版本为 `0.9.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级时同步更新整个 Skill，在 `chrome://extensions` 重新加载扩展以重启 Host，执行 `ycu status` 确认扩展版本为 `0.9.1`。旧 Host 或扩展会拒绝带新截止时间字段的请求。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search
@@ -55,6 +55,8 @@ ycu click --tab 42 @s7:e2
 ycu wait --tab 42 --text '搜索结果' --timeout 15s
 ycu read --tab 42
 ```
+
+`wait --ready` 在主文档结束 `loading` 且有正文或可见控件时返回，纯搜索表单也可以就绪。重定向期间只重新探测原标签页。核实搜索结果用 `--text`，不匹配输入值。默认 15 秒的超时预算包括连接、传输、排队和页面探测。
 
 `snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。默认处理 HTTP(S) 主文档的普通 DOM。遇到验证码或页面验证时不要停下等待用户，按[验证码与页面验证](#验证码与页面验证)结合截图与 `run` 绕过。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
 

@@ -64,6 +64,13 @@
     if (el.matches('input')) return 'input';
   }
 
+  function hasVisibleControl(root) {
+    for (const el of root.querySelectorAll('a[href],button,summary,input,textarea,select,[role]')) {
+      if (role(el) && visible(el)) return true;
+    }
+    return false;
+  }
+
   function name(el) {
     const ids = normalize(el.getAttribute('aria-labelledby')).split(' ');
     const labelled = ids.map(id => id && el.ownerDocument.getElementById(id)).filter(Boolean);
@@ -274,5 +281,5 @@
     return { markdown: lines.join('\n'), truncated };
   }
 
-  globalThis.ycuSemantic = { normalize, visible, text, isInputButton, describe, extract, readingRoot, readChunk, diff };
+  globalThis.ycuSemantic = { normalize, visible, hasVisibleControl, text, isInputButton, describe, extract, readingRoot, readChunk, diff };
 })();

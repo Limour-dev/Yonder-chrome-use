@@ -26,11 +26,11 @@
 | P2 | `check --tab ID REF` / `uncheck --tab ID REF` | 选中原生复选框或单选按钮，或取消复选框勾选；回读核实 |
 | P2 | `screenshot --tab ID FILE` | [显式开启截图权限](../README.md#后台截图)后，保存指定页当前视口，后缀为 `.png`、`.jpg` 或 `.jpeg` |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.9.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.9.1","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
-`wait --ready` 只检查主文档加载状态和可读内容，不保证某个业务结果就绪。`--text` 等待规范化可见文本出现。超时必须有界；默认 15 秒，首版最大 60 秒。等待不得触发重复导航、点击或表单提交。不要基于单个关键词断言站点拒绝访问；出现验证码或页面检查时结合 `snapshot`、`screenshot` 和 `run` 继续尝试并核实。
+`wait --ready` 要求主文档已结束 `loading`，且有可读正文或快照能识别的可见控件，不保证业务结果就绪。`--text` 匹配规范化的可见文本，不匹配输入值。默认 15 秒，最大 60 秒。主文档替换导致探测中断时，只在剩余时间内重新检查原标签页和授权。撤权、受限页面和标签页消失分别返回 `PERMISSION_DENIED`、`RESTRICTED_PAGE` 和 `TAB_GONE`。等待不得触发重复导航、点击或表单提交。不要基于单个关键词断言站点拒绝访问；出现验证码或页面检查时结合 `snapshot`、`screenshot` 和 `run` 继续尝试并核实。
 
 P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个成功结果的 `data` 均含 `tab`）：
 
@@ -93,6 +93,8 @@ P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个�
 
 示例 ID 为缩写。CLI 在连接失败时也产生相同格式的错误。退出码：`0` 命令成功，`2` 参数错误，`1` 其他错误。调用方按 `error.code` 分支，不解析中文描述。
 
+错误响应的 `error` 严格包含 `code` 和 `message` 两个字符串。Host 和 CLI 只接受已知错误码，按各自版本的错误码表重新生成提示，不比较或透传收到的文案。未知码或畸形响应按 `INVALID_RESPONSE` 处理；已发出的写操作无法确认结果时仍用 `OUTCOME_UNKNOWN`。
+
 ## 两段传输
 
 1. CLI ↔ Host：`~/.ycu/chrome.sock`，UTF-8 NDJSON，每条消息以换行结束。正文中的换行交给 JSON 编码。按字节缓冲，不能认为一次 `data` 事件等于一条消息。
@@ -100,6 +102,10 @@ P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个�
 3. Host 到 Chrome 有 1 MiB 消息限制。v1 双向统一限制为 900 KiB 的编码后 JSON 载荷。文本按语义块截断并标记 `truncated`，不裁切已编码的 JSON；仍超限则 `TOO_LARGE`。不在第一版加入二进制分片。
 
 ## 并发、断线和恢复
+
+从 0.9.1 起，CLI 在协议 v1 请求中同时发送 `timeoutMs`（1–60000 毫秒）和 `deadlineMs`（正安全整数，Unix 毫秒时间戳）。后者在连接前按开始时间加预算计算。Host 和扩展只能缩短截止时间，不能把连接、传输、排队、探测用掉的时间补回来。页面也在同一截止时间内开始动作。到期不再派发新动作，已开始的脚本不保证取消；写操作发出后丢失响应返回 `OUTCOME_UNKNOWN`。`wait` 的 `elapsedMs` 仍从扩展接收请求时算起。
+
+上面的旧版 v1 示例仍可用：省略 `deadlineMs` 时，新 Host 从接受连接时起计时并补齐该字段；扩展直接收到旧请求时从接收时起计时。旧 Host 或扩展会拒绝带新字段的请求，需同步升级并重载扩展，不自动降级重试。
 
 Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同标签页互不等待；同一标签页串行，超时预算包含排队时间。连接断开不代表页面操作已取消。Host 不重放请求。
 

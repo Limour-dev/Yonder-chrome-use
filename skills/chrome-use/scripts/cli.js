@@ -3,11 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { parseArgs } from 'node:util';
-import { failure, lostReply, MAX_BYTES, validRequest, validResponse, VERSION } from '../assets/extension/protocol.js';
+import { failure, localResponse, lostReply, MAX_BYTES, validRequest, VERSION } from '../assets/extension/protocol.js';
 import { checkDirectory, checkSocket, socketPath } from './ipc.js';
 import { lineDecoder } from './protocol.js';
 
 function send(request) {
+  const message = JSON.stringify(request);
+  if (Buffer.byteLength(message) > MAX_BYTES) return failure(request.id, 'TOO_LARGE');
+  if (Date.now() >= request.deadlineMs) return failure(request.id, 'TIMEOUT');
   return new Promise(resolve => {
     let sent = false;
     const fail = code => sent ? lostReply(request, code) : failure(request.id, code);
@@ -19,18 +22,17 @@ function send(request) {
     } catch {
       return resolve(fail('NOT_CONNECTED'));
     }
-    const timer = setTimeout(() => finish(fail('TIMEOUT')), request.timeoutMs);
+    const timer = setTimeout(() => finish(fail('TIMEOUT')), request.deadlineMs - Date.now());
     function finish(response) {
       clearTimeout(timer);
       socket.destroy();
-      resolve(response);
+      resolve(Date.now() >= request.deadlineMs ? fail('TIMEOUT') : response);
     }
-    const decode = lineDecoder(response => {
-      finish(validResponse(response, request) ? response : fail('INVALID_RESPONSE'));
-    });
+    const decode = lineDecoder(response => finish(localResponse(response, request)));
     socket.once('connect', () => {
+      if (Date.now() >= request.deadlineMs) return finish(fail('TIMEOUT'));
       sent = true;
-      socket.write(JSON.stringify(request) + '\n');
+      socket.write(message + '\n');
     });
     socket.once('error', () => finish(fail('NOT_CONNECTED')));
     socket.once('end', () => finish(fail('NOT_CONNECTED')));
@@ -155,6 +157,7 @@ function saveScreenshot(response, output, format) {
   return { ...response, data: { tab, path: output, format, bytes: bytes.length } };
 }
 
+const start = Date.now();
 const args = process.argv.slice(2);
 const flag = args.indexOf('--json');
 const json = flag >= 0 && (!args.includes('--') || flag < args.indexOf('--'));
@@ -162,13 +165,13 @@ if (json) args.splice(flag, 1);
 const id = randomUUID();
 let request, output;
 try { ({ request, output } = parse(args, id) ?? {}); } catch { /* Never echo invalid arguments. */ }
+if (request) request.deadlineMs = start + request.timeoutMs;
 let fileError;
 if (request?.action === 'run') {
   try { fileError = loadScript(request.params); } catch { fileError = 'SCRIPT_FILE_ERROR'; }
 }
 let response = !request ? failure(id, 'INVALID_REQUEST')
   : fileError ? failure(id, fileError)
-  : Buffer.byteLength(JSON.stringify(request)) > MAX_BYTES ? failure(id, 'TOO_LARGE')
   : await send(request);
 if (response.ok && request.action === 'screenshot') {
   try { response = saveScreenshot(response, output, request.params.format); }

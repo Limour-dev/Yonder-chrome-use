@@ -1,6 +1,6 @@
 (() => {
   if (typeof globalThis.ycu === 'function') return;
-  const { normalize, visible, text, isInputButton, describe, extract, readingRoot, readChunk, diff } = globalThis.ycuSemantic;
+  const { normalize, visible, hasVisibleControl, text, isInputButton, describe, extract, readingRoot, readChunk, diff } = globalThis.ycuSemantic;
   let refs = new Map();
   let baseline;
   // Same-document navigations can reuse the URL and the very same nodes.
@@ -186,9 +186,9 @@
       case 'read': return read(params, deadline);
       case 'wait': {
         const body = document.body;
-        const content = body && normalize(text(body));
-        const satisfied = params.ready ? document.readyState !== 'loading' && !!content
-          : !!content?.includes(normalize(params.text));
+        if (!body || (params.ready && document.readyState === 'loading')) return { data: { satisfied: false } };
+        const content = normalize(text(body));
+        const satisfied = params.ready ? !!content || hasVisibleControl(body) : content.includes(normalize(params.text));
         return { data: { satisfied } };
       }
       case 'check': case 'uncheck':

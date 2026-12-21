@@ -1,4 +1,4 @@
-import { failure, lostReply, MAX_BYTES, publicUrl, validRequest, validResult, VERSION } from './protocol.js';
+import { deadlineFor, failure, lostReply, MAX_BYTES, publicUrl, validRequest, validResult, VERSION } from './protocol.js';
 import { screenshot } from './screenshot.js';
 
 const queues = new Map();
@@ -68,13 +68,14 @@ async function runFile(req, api, target, url, deadline) {
 
 // Pin both installation and dispatch to the probed main document. executeScript
 // also rechecks Chrome's current host permissions on each call.
-async function pageCommand(req, api, current, deadline) {
+async function pageCommand(req, api, current, deadline, target) {
   const { url } = current;
-  const target = { tabId: req.tab };
   const stale = req.params.cursor ? 'STALE_CURSOR' : ['run', 'screenshot'].includes(req.action) ? 'BROWSER_ERROR' : 'STALE_REF';
   const execute = options => api.scripting.executeScript({ target, world: 'ISOLATED', ...options });
   const [probe] = await execute({ func: () => ({ url: location.href, installed: typeof globalThis.ycu === 'function' }) });
-  if (!probe?.documentId || probe.result?.url !== url) return { error: stale };
+  if (!probe?.documentId || !probe.result) return { error: req.action === 'wait' ? 'RESTRICTED_PAGE' : stale };
+  if (probe.result.url !== url) return { error: stale };
+  if (Date.now() >= deadline) return { error: 'TIMEOUT' };
   if (req.action === 'screenshot') {
     return screenshot(api, current, probe.documentId, req.params.format, deadline);
   }
@@ -90,21 +91,22 @@ async function pageCommand(req, api, current, deadline) {
       func: (...args) => globalThis.ycu(...args),
       args: [req.action, req.params, url, deadline],
     });
-    if (reply?.result) return reply.result;
+    if (reply?.documentId === probe.documentId && reply.result) return reply.result;
   } catch { /* Navigation or the renderer may have interrupted dispatch. */ }
+  if (req.action === 'wait') return { error: 'RESTRICTED_PAGE' };
   return { error: lostReply(req, 'BROWSER_ERROR').error.code };
 }
 
-async function run(req, api, start) {
+async function run(req, api, start, deadline) {
   const { action, id, tab, params } = req;
-  const deadline = start + req.timeoutMs;
   const manifest = api.runtime.getManifest();
+  let failedProbe;
   while (Date.now() < deadline) {
     const siteAccess = await api.permissions.contains({ origins: manifest.host_permissions });
+    if (Date.now() >= deadline) break;
     if (action === 'status') return success(id, { extensionVersion: manifest.version, siteAccess });
     if (!siteAccess) return failure(id, 'PERMISSION_DENIED');
     if (action === 'tabs') return success(id, { tabs: (await api.tabs.query({})).map(describe).filter(Boolean) });
-    if (Date.now() >= deadline) break;
     if (action === 'open') {
       const created = await api.tabs.create({ url: params.url, active: false });
       return success(id, { tab: created.id });
@@ -117,6 +119,7 @@ async function run(req, api, start) {
       return failure(id, 'RESTRICTED_PAGE');
     }
     if (current.pendingUrl || (!current.url && current.status === 'loading')) {
+      failedProbe = undefined;
       if (params.cursor) return failure(id, 'STALE_CURSOR');
       if (action !== 'wait') return failure(id, params.ref ? 'STALE_REF' : 'BROWSER_ERROR');
     } else {
@@ -129,25 +132,44 @@ async function run(req, api, start) {
       if (action === 'close') {
         if (current.active !== false) return failure(id, 'ACTIVE_TAB');
         await api.tabs.remove(tab);
+        if (Date.now() >= deadline) return failure(id, 'OUTCOME_UNKNOWN');
         // Never infer closure from a missing URL or a failed lookup.
         const remaining = await api.tabs.query({}).catch(() => null);
         if (!remaining || remaining.some(t => t.id === tab)) return failure(id, 'OUTCOME_UNKNOWN');
         return success(id, { tab, closed: true });
       }
+      const target = { tabId: tab };
       let result;
       try {
-        result = await pageCommand(req, api, current, deadline);
+        result = await pageCommand(req, api, current, deadline, target);
       } catch {
-        return failure(id, 'RESTRICTED_PAGE');
+        result = { error: 'RESTRICTED_PAGE' };
       }
       if (action !== 'wait') {
         return result.error ? failure(id, result.error) : success(id, { tab, ...result.data });
+      }
+      // Chrome can reject injection both on access denial and when the main
+      // document vanishes. Recheck permissions and the original tab on the
+      // next pass; a second failure on the same stable target is not a redirect.
+      if (result.error === 'RESTRICTED_PAGE') {
+        const documentId = target.documentIds?.[0];
+        if (current.status !== 'loading' && failedProbe?.url === current.url && failedProbe.documentId === documentId) {
+          return failure(id, 'RESTRICTED_PAGE');
+        }
+        const firstFailure = !failedProbe;
+        failedProbe = { url: current.url, documentId };
+        if (firstFailure) continue; // Recheck revocation or a vanished tab even on a short wait.
+      } else {
+        failedProbe = undefined;
+        if (result.error && result.error !== 'STALE_REF') return failure(id, result.error);
       }
       if (result.data?.satisfied && Date.now() < deadline) {
         return success(id, { tab, condition: params.ready ? 'ready' : 'text', elapsedMs: Date.now() - start });
       }
     }
-    await sleep(Math.min(150, deadline - Date.now()));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(150, remaining));
   }
   return failure(id, 'TIMEOUT');
 }
@@ -155,6 +177,8 @@ async function run(req, api, start) {
 export async function handle(req, api = chrome) {
   if (!validRequest(req)) return failure(req?.id, 'INVALID_REQUEST');
   const start = Date.now();
+  const deadline = deadlineFor(req, start);
+  if (deadline <= start) return failure(req.id, 'TIMEOUT');
   const previous = queues.get(req.tab) ?? Promise.resolve();
   // A short queued timeout must not let later calls overtake a longer one.
   // Bound the renderer call too: content checks this same deadline before
@@ -166,12 +190,12 @@ export async function handle(req, api = chrome) {
     timer = setTimeout(() => {
       expired = true;
       resolve(started ? lostReply(req, 'TIMEOUT') : failure(req.id, 'TIMEOUT'));
-    }, req.timeoutMs);
+    }, deadline - Date.now());
   });
   const task = previous.then(() => {
     if (expired) return timeout;
     started = true;
-    return Promise.race([run(req, api, start), timeout]);
+    return Promise.race([run(req, api, start, deadline), timeout]);
   }).catch(() => failure(req.id, 'BROWSER_ERROR'));
   if (req.tab !== undefined) queues.set(req.tab, task);
   task.then(() => {

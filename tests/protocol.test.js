@@ -47,6 +47,10 @@ test('request and response fields are checked per action', () => {
     { params: [] }, { params: { value: 1 } }, { tab: 2 }, { action: 'eval' }]) {
     assert.equal(validRequest({ ...req, ...bad }), false);
   }
+  for (const deadlineMs of [null, false, 0, -1, 1.5, '123', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(validRequest({ ...req, deadlineMs }), false);
+  }
+  assert.ok(validRequest({ ...req, deadlineMs: Date.now() }));
   const res = { v: 1, id: req.id, ok: true, data: { tabs: [] } };
   assert.ok(validResponse(res, req));
   assert.equal(validResponse(res, { ...req, action: 'status' }), false);
@@ -54,6 +58,18 @@ test('request and response fields are checked per action', () => {
   assert.equal(validResponse({ ...res, error: {} }, req), false);
   const tab = { tab: 1, title: 'test', active: true, url: 'https://example.org/?token=a' };
   assert.equal(validResponse({ ...res, data: { tabs: [tab] } }, req), false);
+});
+
+test('error text can change, but code, types, envelope and request identity must match', () => {
+  const error = { code: 'TAB_GONE', message: 'No such tab' };
+  const res = { v: 1, id: req.id, ok: false, error };
+  assert.ok(validResponse(res, req));
+  for (const bad of [{ v: 2 }, { id: 'other' }, { ok: 0 }, { data: {} }, { error: null },
+    { error: { ...error, code: 'UNKNOWN' } }, { error: { ...error, code: 'constructor' } },
+    { error: { ...error, code: 42 } }, { error: { ...error, message: false } },
+    { error: { code: error.code } }, { error: { ...error, extra: true } }]) {
+    assert.equal(validResponse({ ...res, ...bad }, req), false);
+  }
 });
 
 test('page request schemas require explicit targets, bounded waits and safe open URLs', () => {

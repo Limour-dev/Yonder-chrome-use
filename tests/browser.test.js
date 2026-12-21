@@ -98,6 +98,57 @@ function pages(dispatch) {
 const read = { ...req, action: 'read', tab: 1 };
 const click = { ...read, action: 'click', params: { ref: '@s7:e1' } };
 
+const wait = { ...read, action: 'wait', params: { ready: true }, timeoutMs: 2000 };
+
+test('wait follows redirects and same-URL document replacements through probe, install and dispatch', async () => {
+  const browser = pages(assert.fail);
+  let round = 0;
+  const calls = [];
+  let url;
+  browser.tabs.get = async id => {
+    round++;
+    url = `https://example.org/${Math.min(round, 3)}`;
+    return { id, url };
+  };
+  browser.scripting.executeScript = async ({ target, files, args }) => {
+    const documentId = `doc-${round}`;
+    calls.push([target.tabId, target.documentIds?.[0], files ? 'install' : args ? 'wait' : 'probe']);
+    if (round === 1) throw new Error('frame removed');
+    if (!target.documentIds) return [{ documentId, result: { url, installed: round > 3 } }];
+    if (round < 5) throw new Error('document replaced');
+    return [{ documentId, result: { data: { satisfied: true } } }];
+  };
+  assert.equal((await handle(wait, browser)).data.condition, 'ready');
+  assert.deepEqual(calls, [
+    [1, undefined, 'probe'], [1, undefined, 'probe'], [1, 'doc-2', 'install'],
+    [1, undefined, 'probe'], [1, 'doc-3', 'install'], [1, undefined, 'probe'], [1, 'doc-4', 'wait'],
+    [1, undefined, 'probe'], [1, 'doc-5', 'wait'],
+  ]);
+});
+
+test('wait rechecks permission, tab and restrictions after injection fails; writes never retry', async () => {
+  for (const code of ['PERMISSION_DENIED', 'TAB_GONE', 'RESTRICTED_PAGE']) {
+    const browser = pages(assert.fail);
+    let probes = 0;
+    browser.scripting.executeScript = async () => {
+      probes++;
+      if (code === 'PERMISSION_DENIED') browser.permissions.contains = async () => false;
+      if (code === 'TAB_GONE') browser.tabs.get = async () => null;
+      if (code === 'RESTRICTED_PAGE') browser.tabs.get = async id => ({ id, pendingUrl: 'chrome://settings/' });
+      throw new Error('injection failed');
+    };
+    assert.equal((await handle(wait, browser)).error.code, code);
+    assert.equal(probes, 1);
+  }
+  const browser = pages(assert.fail);
+  let probes = 0;
+  browser.scripting.executeScript = async () => { probes++; throw new Error('denied'); };
+  assert.equal((await handle(wait, browser)).error.code, 'RESTRICTED_PAGE');
+  assert.equal(probes, 2);
+  assert.equal((await handle(click, browser)).error.code, 'RESTRICTED_PAGE');
+  assert.equal(probes, 3);
+});
+
 test('a continuation never installs a reader in another document or bypasses site access', async () => {
   const request = { ...read, params: { cursor: 'c' + '1'.repeat(32) } };
   const browser = pages(assert.fail);
@@ -145,6 +196,32 @@ test('an expired queued call cannot dispatch or unblock its successors; other ta
   assert.ok((await first).ok);
   assert.ok((await last).ok);
   assert.deepEqual(calls, [[1, 'read'], [2, 'read'], [1, 'read']]);
+});
+
+test('queue, probe and page share the incoming deadline instead of resetting the budget', async t => {
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
+  const deadlines = [];
+  const browser = pages((tab, action, params, url, deadline) => {
+    deadlines.push(deadline);
+    return { data: { markdown: '', truncated: false } };
+  });
+  assert.ok((await handle({ ...read, deadlineMs: 1200 }, browser)).ok);
+  assert.ok((await handle({ ...read, deadlineMs: 9000 }, browser)).ok);
+  assert.deepEqual(deadlines, [1200, 1500]);
+  assert.equal((await handle({ ...click, deadlineMs: now }, browser)).error.code, 'TIMEOUT');
+
+  let probes = 0;
+  browser.scripting.executeScript = async () => {
+    probes++;
+    now += 100;
+    return [{ documentId: 'old', result: { url: 'https://example.org/', installed: false } }];
+  };
+  const first = handle({ ...read, deadlineMs: 1100 }, browser);
+  const queued = handle({ ...click, deadlineMs: 1100 }, browser);
+  assert.equal((await first).error.code, 'TIMEOUT');
+  assert.equal((await queued).error.code, 'TIMEOUT');
+  assert.equal(probes, 1); // no installation or further probe at the deadline
 });
 
 test('lost renderer reply after click is ambiguous and is never replayed', async () => {

@@ -1,5 +1,5 @@
 import { createServer } from 'node:net';
-import { failure, lostReply, validRequest, validResponse } from '../assets/extension/protocol.js';
+import { deadlineFor, failure, localResponse, lostReply, validRequest } from '../assets/extension/protocol.js';
 import { listen } from './ipc.js';
 import { lineDecoder, nativeDecoder, nativeFrame } from './protocol.js';
 
@@ -14,6 +14,7 @@ let stopping = false;
 let unpublish;
 
 function accept(socket) {
+  const start = Date.now();
   clients.add(socket);
   let request;
   let timer = setTimeout(() => socket.destroy(), 5000);
@@ -35,11 +36,21 @@ function accept(socket) {
   const decode = lineDecoder(req => {
     if (!validRequest(req) || seen.has(req.id)) return finish(failure(req?.id, 'INVALID_REQUEST'));
     if (seen.size >= maxIds || process.stdout.writableNeedDrain) return finish(failure(req.id, 'BUSY'));
-    const frame = nativeFrame(req);
-    request = req;
+    req.deadlineMs = deadlineFor(req, start);
     seen.add(req.id);
+    if (Date.now() >= req.deadlineMs) return finish(failure(req.id, 'TIMEOUT'));
+    let frame;
+    try {
+      frame = nativeFrame(req);
+    } catch {
+      // Adding a deadline can take a legacy request over the frame limit.
+      return finish(failure(req.id, 'TOO_LARGE'));
+    }
+    const remaining = req.deadlineMs - Date.now();
+    if (remaining <= 0) return finish(failure(req.id, 'TIMEOUT'));
+    request = req;
     clearTimeout(timer);
-    timer = setTimeout(() => finish(lostReply(req, 'TIMEOUT')), req.timeoutMs);
+    timer = setTimeout(() => finish(lostReply(req, 'TIMEOUT')), remaining);
     pending.set(req.id, { req, finish });
     process.stdout.write(frame);
   });
@@ -56,7 +67,7 @@ function accept(socket) {
 const decodeNative = nativeDecoder(response => {
   const call = pending.get(response?.id);
   if (!call) return; // Late, disconnected or already answered.
-  call.finish(validResponse(response, call.req) ? response : lostReply(call.req, 'INVALID_RESPONSE'));
+  call.finish(Date.now() >= call.req.deadlineMs ? lostReply(call.req, 'TIMEOUT') : localResponse(response, call.req));
 });
 
 function stop(code = 0) {
