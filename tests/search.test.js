@@ -38,6 +38,41 @@ async function serve(t, handler) {
   return `http://127.0.0.1:${server.address().port}/`;
 }
 
+test('real Chrome: open --wait keeps the background tab on timeout; batch isolates readiness and references',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => {
+      if (req.url === '/') return res.writeHead(302, { Location: '/ready' }).end();
+      res.end(req.url === '/ready' ? '<button>目标</button>' : '<body></body>');
+    });
+    const opened = await cli('open', origin, '--wait');
+    const tabs = [opened.tab];
+    try {
+      assert.equal(opened.condition, 'ready');
+      async function timeout(...args) {
+        const error = await exec(process.execPath, ['src/cli.js', '--json', ...args, '--timeout', '700ms']).catch(e => e);
+        assert.equal(error.code, 1);
+        const result = JSON.parse(error.stdout);
+        assert.equal(result.error.code, 'TIMEOUT');
+        return result;
+      }
+      tabs.push((await timeout('open', origin + 'blank', '--wait')).error.tab);
+      const pages = (await cli('tabs')).tabs.filter(p => p.url.startsWith(origin));
+      assert.equal(pages.length, 2);
+      assert.ok(pages.every(p => !p.active && tabs.includes(p.tab)));
+      const ids = tabs.join(',');
+      const { results } = await cli('batch', 'snapshot', '-i', '--tabs', ids);
+      assert.deepEqual(results.map(r => r.tab), tabs);
+      const button = ref(results[0].data, '目标');
+      const waited = await timeout('batch', 'wait', '--tabs', ids, '--ready');
+      assert.equal(waited.data.results[0].data.condition, 'ready');
+      assert.equal(waited.data.results[1].error.code, 'TIMEOUT');
+      await assert.rejects(cli('click', '--tab', tabs[1], button), /STALE_REF/);
+      assert.ok((await cli('click', '--tab', tabs[0], button)).dispatched);
+    } finally {
+      await Promise.all(tabs.map(tab => cli('close', '--tab', tab)));
+    }
+  });
+
 test('real Chrome: an oversized match is truncated without leaving a guessable live reference',
   { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
     const origin = await serve(t, (req, res) => res.end(`

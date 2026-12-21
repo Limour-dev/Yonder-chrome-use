@@ -42,6 +42,49 @@ function send(request) {
   });
 }
 
+// Compose existing v1 requests locally: a lost wait reply must never hide a
+// confirmed creation or turn into an instruction to open the URL again.
+async function openAndWait(request) {
+  const opened = await send(request);
+  if (!opened.ok) return opened;
+  const { tab } = opened.data;
+  const ready = await send({ ...request, id: randomUUID(), action: 'wait', tab, params: { ready: true } });
+  if (!ready.ok) return { ...ready, id: request.id, error: { ...ready.error, tab } };
+  return { ...ready, id: request.id };
+}
+
+function batchMarkdown({ tab, ok, data, error }, params) {
+  const body = ok ? markdown(data, params) : `${error.code}: ${error.message}`;
+  return `## 标签页 ${tab}\n${body}`;
+}
+
+async function queryTabs(request, tabs) {
+  const results = [];
+  let next = 0;
+  async function worker() {
+    while (next < tabs.length) {
+      const index = next++;
+      const tab = tabs[index];
+      const { ok, data, error } = await send({ ...request, id: randomUUID(), tab });
+      results[index] = ok ? { tab, ok, data } : { tab, ok, error };
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, tabs.length) }, worker));
+
+  // Budget in input order, not completion order. Reserve 1 KiB per local
+  // error plus the envelope; never slice a snapshot or its references.
+  let remaining = MAX_BYTES - (tabs.length + 1) * 1024;
+  for (const [i, item] of results.entries()) {
+    if (!item.ok) continue;
+    const bytes = Math.max(Buffer.byteLength(JSON.stringify(item)), Buffer.byteLength(batchMarkdown(item, request.params)));
+    if (bytes > remaining) results[i] = { tab: item.tab, ok: false, error: failure(request.id, 'TOO_LARGE').error };
+    else remaining -= bytes;
+  }
+  const failed = results.find(item => !item.ok);
+  const response = failed ? failure(request.id, failed.error.code) : { v: VERSION, id: request.id, ok: true };
+  return { ...response, data: { results } };
+}
+
 function resultMarkdown(value, indent = '') {
   if (value === null || typeof value !== 'object') {
     const text = String(value).replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
@@ -99,6 +142,7 @@ function durationMs(value) {
 function parse(args, id) {
   const { values, positionals, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
     tab: { type: 'string' }, interactive: { type: 'boolean', short: 'i' },
+    tabs: { type: 'string' }, wait: { type: 'boolean' },
     role: { type: 'string' }, name: { type: 'string' }, exact: { type: 'boolean' },
     scope: { type: 'string' }, context: { type: 'string' }, gone: { type: 'boolean' },
     frames: { type: 'boolean' }, limit: { type: 'string' }, cursor: { type: 'string' },
@@ -106,17 +150,28 @@ function parse(args, id) {
     'url-path': { type: 'string' }, stable: { type: 'string' },
   } });
   if (tokens.filter(t => t.kind === 'option').length !== Object.keys(values).length) return;
+  const batch = positionals[0] === 'batch';
+  if (batch) positionals.shift();
   const [action, ...rest] = positionals;
-  const { tab, timeout, 'url-path': urlPath, stable, ...params } = values;
+  const { tab, tabs: list, wait, timeout, 'url-path': urlPath, stable, ...params } = values;
+  if (wait && action !== 'open') return;
+  if (batch !== (list !== undefined)) return;
   if (urlPath !== undefined) params.urlPath = urlPath;
   if (stable !== undefined) params.stableMs = durationMs(stable);
   const req = { v: VERSION, id, action, params, timeoutMs: 15000 };
+  let tabs;
+  if (batch) {
+    if (!['snapshot', 'find', 'read', 'diff', 'wait'].includes(action) || tab !== undefined || params.cursor !== undefined) return;
+    if (!/^\d+(,\d+){1,15}$/.test(list)) return;
+    tabs = list.split(',').map(Number);
+    if (new Set(tabs).size !== tabs.length) return;
+  }
   if (tab !== undefined) {
     if (!/^\d+$/.test(tab)) return;
     req.tab = Number(tab);
   }
   if (timeout !== undefined) {
-    if (!['wait', 'run'].includes(action)) return;
+    if (!batch && !wait && !['wait', 'run'].includes(action)) return;
     req.timeoutMs = durationMs(timeout);
   }
   for (const key of ['limit', 'context']) {
@@ -139,7 +194,11 @@ function parse(args, id) {
     if (Object.hasOwn(params, key)) return;
     params[key] = rest[i];
   }
-  return validRequest(req) ? { request: req } : undefined;
+  if (tabs) {
+    if (!tabs.every(tab => validRequest({ ...req, tab }))) return;
+    return { request: req, tabs };
+  }
+  return validRequest(req) ? { request: req, wait } : undefined;
 }
 
 // Replace the local positional argument with source only after validating the target and options.
@@ -177,8 +236,8 @@ const flag = args.indexOf('--json');
 const json = flag >= 0 && (!args.includes('--') || flag < args.indexOf('--'));
 if (json) args.splice(flag, 1);
 const id = randomUUID();
-let request, output;
-try { ({ request, output } = parse(args, id) ?? {}); } catch { /* Never echo invalid arguments. */ }
+let request, output, wait, tabs;
+try { ({ request, output, wait, tabs } = parse(args, id) ?? {}); } catch { /* Never echo invalid arguments. */ }
 if (request) request.deadlineMs = start + request.timeoutMs;
 let fileError;
 if (request?.action === 'run') {
@@ -186,6 +245,8 @@ if (request?.action === 'run') {
 }
 let response = !request ? failure(id, 'INVALID_REQUEST')
   : fileError ? failure(id, fileError)
+  : tabs ? await queryTabs(request, tabs)
+  : wait ? await openAndWait(request)
   : await send(request);
 if (response.ok && request.action === 'screenshot') {
   try { response = saveScreenshot(response, output, request.params.format); }
@@ -193,6 +254,9 @@ if (response.ok && request.action === 'screenshot') {
 }
 
 if (json) console.log(JSON.stringify(response));
+else if (tabs) console.log(response.data.results.map(item => batchMarkdown(item, request.params)).join('\n\n'));
+else if (wait && response.ok) console.log(`后台标签页 ${response.data.tab} · ${markdown(response.data, request.params)}`);
+else if (response.error?.tab !== undefined) console.error(`${response.error.code}: 后台标签页 ${response.error.tab} 已创建，等待失败。${response.error.message}`);
 else if (response.ok) console.log(markdown(response.data, request.params));
 else console.error(`${response.error.code}: ${response.error.message}`);
 process.exitCode = response.ok ? 0 : (!request || fileError === 'SCRIPT_FILE_ERROR' ? 2 : 1);

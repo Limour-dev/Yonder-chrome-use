@@ -258,10 +258,120 @@ test('unsafe directories, symlinks and non-socket files are not removed', async 
   assert.equal(readFileSync(socket, 'utf8'), 'keep');
 });
 
+test('open --wait creates once, shares the deadline and keeps the ID even if wait loses its reply', async t => {
+  const { start, socket, cli } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const url = 'https://example.org/?secret';
+  const respond = (id, data) => host.stdin.write(nativeFrame({ v: 1, id, ok: true, data }));
+  const plain = cli('open', url);
+  await waitFor(() => host.frames.length === 1);
+  respond(host.frames.shift().id, { tab: 41 });
+  assert.deepEqual(await plain, { code: 0, out: '后台标签页 41\n', err: '' });
+  for (const mode of ['ready', 'error', 'timeout']) {
+    const pending = cli('open', url, '--wait', '--timeout', '600ms', ...(mode === 'error' ? [] : ['--json']));
+    await waitFor(() => host.frames.length === 1);
+    const open = host.frames.shift();
+    assert.equal(open.action, 'open');
+    assert.deepEqual(open.params, { url });
+    assert.equal(open.timeoutMs, 600);
+    respond(open.id, { tab: 42 });
+    await waitFor(() => host.frames.length === 1);
+    const wait = host.frames.shift();
+    assert.notEqual(wait.id, open.id);
+    assert.deepEqual(wait, { ...open, id: wait.id, action: 'wait', tab: 42, params: { ready: true } });
+    const data = { tab: 42, condition: 'ready', elapsedMs: 5 };
+    if (mode === 'ready') respond(wait.id, data);
+    if (mode === 'error') host.stdin.write(nativeFrame({ v: 1, id: wait.id, ok: false, error: { code: 'TAB_GONE', message: 'secret' } }));
+    const { out, err, code } = await pending;
+    assert.equal(code, mode === 'ready' ? 0 : 1);
+    assert.doesNotMatch(out + err, /secret/);
+    if (mode === 'ready') assert.deepEqual(JSON.parse(out), { v: 1, id: open.id, ok: true, data });
+    if (mode === 'error') assert.match(err, /^TAB_GONE: 后台标签页 42/);
+    if (mode === 'timeout') {
+      assert.equal(JSON.parse(out).error.tab, 42);
+      assert.equal(JSON.parse(out).error.code, 'TIMEOUT');
+    }
+    assert.equal(host.frames.length, 0);
+  }
+  const lost = cli('open', url, '--wait', '--json');
+  await waitFor(() => host.frames.length === 1);
+  host.stdin.end();
+  const { error } = JSON.parse((await lost).out);
+  assert.equal(error.code, 'OUTCOME_UNKNOWN');
+  assert.equal(error.tab, undefined);
+  assert.deepEqual(host.frames.map(r => r.action), ['open']);
+});
+
+test('batch limits concurrency and preserves ordered successes alongside timeouts and wrong-tab replies', async t => {
+  const { start, socket, cli } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const pending = cli('batch', 'find', '--tabs', '8,6,4,2,0', '--text', '标题', '--timeout', '800ms', '--json');
+  await waitFor(() => host.frames.length >= 4);
+  await delay(40);
+  assert.equal(host.frames.length, 4);
+  function respond(tab, returned = tab) {
+    const { id } = host.frames.find(r => r.tab === tab);
+    host.stdin.write(nativeFrame({ v: 1, id, ok: true, data: { tab: returned, markdown: `标题 ${tab}`, truncated: false } }));
+  }
+  respond(2);
+  await waitFor(() => host.frames.length === 5);
+  assert.equal(new Set(host.frames.map(r => r.deadlineMs)).size, 1);
+  assert.equal(new Set(host.frames.map(r => r.id)).size, 5);
+  for (const req of host.frames) {
+    assert.equal(req.action, 'find');
+    assert.deepEqual(req.params, { text: '标题' });
+  }
+  respond(0);
+  respond(4, 6);
+  respond(6);
+  const { out, err, code } = await pending;
+  assert.equal(code, 1);
+  assert.equal(err, '');
+  const result = JSON.parse(out);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'TIMEOUT');
+  assert.deepEqual(result.data.results.map(item => [item.tab, item.ok ? item.data.markdown : item.error.code]),
+    [[8, 'TIMEOUT'], [6, '标题 6'], [4, 'INVALID_RESPONSE'], [2, '标题 2'], [0, '标题 0']]);
+});
+
+test('batch caps UTF-8 output without cutting a result or dropping later small pages', async t => {
+  const { start, socket, cli } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  for (const json of [true, false]) {
+    const pending = cli('batch', 'read', '--tabs', '1,2,3,4', ...(json ? ['--json'] : []));
+    await waitFor(() => host.frames.length === 4);
+    for (const { id, tab } of host.frames.splice(0).reverse()) {
+      const markdown = tab === 4 ? '末页' : '文'.repeat(120000);
+      host.stdin.write(nativeFrame({ v: 1, id, ok: true, data: { tab, markdown, truncated: false } }));
+    }
+    const { out, code } = await pending;
+    assert.equal(code, 1);
+    assert.ok(Buffer.byteLength(out) <= 900 * 1024);
+    if (json) {
+      const { results } = JSON.parse(out).data;
+      assert.deepEqual(results.map(r => r.ok ? r.data.markdown.length : r.error.code), [120000, 120000, 'TOO_LARGE', 2]);
+    } else {
+      assert.match(out, /^## 标签页 1\n文+\n\n## 标签页 2\n文+\n\n## 标签页 3\nTOO_LARGE: .*\n\n## 标签页 4\n末页\n$/);
+    }
+  }
+});
+
 test('CLI rejects ambiguous page arguments before connecting and redacts invalid input', async t => {
   const { cli } = sandbox(t);
   for (const args of [['read'], ['snapshot', '--tab', '-1'], ['wait', '--tab', '2', '--text', 'secret', '--ready'],
     ['wait', '--tab', '2', '--ready', '--timeout', '61s'], ['read', '--tab', '2', '--tab', '3'],
+    ['open', 'https://example.org/', '--timeout', '2s'], ['open', 'https://example.org/', '--wait', '--ready'],
+    ['wait', '--tab', '2', '--wait', '--ready'], ['read', '--tabs', '1,2'], ['batch', 'read', '--tab', '2'],
+    ['batch', 'read', '--tabs', '1,2', '--tab', '2'], ['batch', 'read', '--tabs', '2,02'], ['batch', 'read', '--tabs', '2'],
+    ['batch', 'read', '--tabs', '1,2,'], ['batch', 'read', '--tabs', '1,2147483648'],
+    ['batch', 'read', '--tabs', Array.from({ length: 17 }, (_, i) => i).join(',')],
+    ['batch', 'read', '--tabs', '1,2', '--cursor', 'c' + 'a'.repeat(32)], ['batch', 'find', '--tabs', '1,2'],
+    ['batch', 'read', '--tabs', '1,2', 'close'], ['batch', 'run', '--tabs', '1,2', 'secret.js'],
+    ['batch', 'close', '--tabs', '1,2'], ['batch', 'click', '--tabs', '1,2', '@s7:e1'],
+    ['batch', 'screenshot', '--tabs', '1,2', 'secret.png'], ['batch', 'open', '--tabs', '1,2', 'https://example.org/'],
     ['find', '--tab', '2', '--exact'], ['find', '--tab', '2', '--text', 'secret', '--context', '1e1'],
     ['find', '--tab', '2', '--role', 'button', '--text', 'secret'], ['wait', '--tab', '2', '--gone'],
     ['wait', '--tab', '2', '--stable', '500'], ['wait', '--tab', '2', '--stable', '0ms'],

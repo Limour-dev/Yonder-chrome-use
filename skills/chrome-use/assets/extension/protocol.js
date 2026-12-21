@@ -4,7 +4,7 @@ export const MAX_BYTES = 900 * 1024;
 const writes = ['open', 'run', 'fill', 'select', 'check', 'uncheck', 'click', 'scroll', 'back', 'reload', 'close'];
 
 const messages = {
-  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|snapshot|find|screenshot|read|wait|run|fill|select|check|uncheck|click|diff|scroll|back|reload|close [参数] [--json]',
+  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|batch|snapshot|find|screenshot|read|wait|run|fill|select|check|uncheck|click|diff|scroll|back|reload|close [参数] [--json]',
   INVALID_RESPONSE: '浏览器返回了无效响应。',
   NOT_CONNECTED: '未连接到扩展，请检查 Chrome、扩展和 Native Host 注册。',
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',

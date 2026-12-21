@@ -44,17 +44,18 @@ CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JS
 
 ## 后台搜索
 
-升级时同步更新整个 Skill，在 `chrome://extensions` 重新加载扩展以重启 Host，执行 `ycu status` 确认扩展版本为 `0.9.1`。旧 Host 或扩展会拒绝带新截止时间字段的请求。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级时同步更新整个 Skill，在 `chrome://extensions` 重新加载扩展以重启 Host，执行 `ycu status` 确认扩展版本为 `0.10.0`。旧 Host 或扩展会拒绝带新截止时间字段的请求。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
-ycu open https://example.org/search
-ycu wait --tab 42 --ready
+ycu open https://example.org/search --wait --timeout 15s
 ycu snapshot --tab 42 -i
 ycu fill --tab 42 @s7:e1 'Rust 数据库'
 ycu click --tab 42 @s7:e2
 ycu wait --tab 42 --text '搜索结果' --timeout 15s
 ycu read --tab 42
 ```
+
+`open` 默认只创建后台页。加 `--wait` 后，在返回的标签页上等 `--ready`，创建和等待共用超时预算。等待失败时从提示或 JSON 的 `error.tab` 取回 ID，接着用 `wait` 或 `snapshot`，不要重复打开。
 
 `wait --ready` 在主文档结束 `loading` 且有正文或可见控件时返回，纯搜索表单也可以就绪。重定向期间只重新探测原标签页。核实搜索结果用 `--text`，不匹配输入值。默认 15 秒的超时预算包括连接、传输、排队和页面探测。
 
@@ -76,6 +77,18 @@ ycu snapshot --tab 42 --scope '#results' -i
 - 查控件时可只给角色或名称。名称默认匹配子串，加 `--exact` 匹配全名。`wait` 等到出现即可；`find` 列出匹配控件，不自动点击。同名项可用 `snapshot --scope` 查看所在区域，去掉 `-i` 可同时看正文。
 - `--url-path` 精确匹配已提交的路径，忽略查询参数和片段。`--stable` 从页面加载完成后开始，等主文档可见文本连续采样不变，不比较输入值和子页。文本变化或换文档后重新计时，不延长超时。每条 `wait` 只等一种条件；要确认结果，另用 `--text` 或 `read` 核实。
 - 范围可用 `#id`、`.class` 或 `main` 等[限定标签](doc/semantic-dom.md#精确观察)，必须唯一且可见。控件查找（包括无匹配）和局部快照替换旧引用，下一次 `diff` 返回完整快照。仅操作最近结果中实际列出的引用。
+
+## 批量只读查询
+
+```bash
+ycu batch wait --tabs 42,57 --ready --timeout 5s
+ycu batch find --tabs 42,57 --text 商品详情 --context 1
+ycu batch read --tabs 42,57,63 --limit 12000 --json
+```
+
+一次对 2–16 个不同的标签页执行同一种 `read`、`find`、`snapshot`、`diff` 或 `wait` 查询。最多并发 4 页，共用截止时间，按输入顺序逐页输出。写操作、截图和 `--cursor` 不接受批量调用。分页续读用各自的 `tab` 和 `nextCursor`。
+
+有页面失败时退出码为 `1`，仍保留其他页的结果。用 `--json` 时逐项检查 `data.results` 中的 `tab` 和 `ok`。总输出限制为 900 KiB；若某页报 `TOO_LARGE`，可单独查询或缩小范围。快照等命令仍会更新对应页的引用，不能跨页复用。
 
 ## 后台截图
 

@@ -2,7 +2,7 @@
 
 [返回索引](README.md) · [页面语义](semantic-dom.md)
 
-约定：命令名 `ycu`。默认在 stdout 输出简洁的 Markdown，错误以 `错误码: 消息` 写入 stderr。仅显式加 `--json` 时，stdout 输出一个完整的 JSON 响应（包括错误）。所有针对已有页面的命令必须显式指定 `--tab ID`，没有隐式「最近使用页」。
+约定：命令名 `ycu`。默认在 stdout 输出简洁的 Markdown，除批量查询的逐页错误外，错误以 `错误码: 消息` 写入 stderr。仅显式加 `--json` 时，stdout 输出一个完整的 JSON 响应（包括错误）。所有针对已有页面的命令必须显式指定 `--tab ID`（批量查询用 `--tabs ID,ID,…`），没有隐式「最近使用页」。
 
 ## 命令面
 
@@ -11,6 +11,8 @@
 | P0 | `status` | 扩展往返握手，协议版本和扩展版本；不只检查 Socket 文件 |
 | P0 | `tabs` | 可操作的 HTTP(S) 标签页 ID、标题、脱敏 URL、是否前台 |
 | P1 | `open URL` | 新后台页的 `tab`，不表示页面已加载 |
+| O6 | `open URL --wait [--timeout 15s]` | 在新后台页上等 `--ready`，返回 `tab`、`condition`、`elapsedMs` |
+| O7 | `batch ACTION --tabs ID,ID,… [查询参数] [--timeout 15s]` | 同一种查询的逐页结果或错误 |
 | P1 | `snapshot --tab ID [-i] [--scope SELECTOR]` | Markdown、快照 ID；`-i` 仅交互元素 |
 | O1 | `find --tab ID [--role ROLE] [--name NAME [--exact]]` | 匹配的控件快照；角色、名称至少给一个 |
 | O2 | `find --tab ID --text TEXT [--context N]` | 命中正文及上下文，不改变已有引用 |
@@ -30,7 +32,7 @@
 | P2 | `check --tab ID REF` / `uncheck --tab ID REF` | 选中原生复选框或单选按钮，或取消复选框勾选；回读核实 |
 | P2 | `screenshot --tab ID FILE` | [显式开启截图权限](../README.md#后台截图)后，保存指定页当前视口，后缀为 `.png`、`.jpg` 或 `.jpeg` |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.9.1","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.10.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
@@ -43,6 +45,17 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 `wait --stable 500ms` 从主文档加载完成后的首次有效采样开始，比较 `wait --text` 使用的整个 `body` 可见文本（折叠空白，排除输入值和子页，不按输出长度截断）。空文本也可稳定。文本变化、导航、换文档或探测中断时重新计时，成功前复核主文档和标签页。轮询不检测两次采样之间已恢复的变化，也不表示网络空闲或业务完成。
 
 每次 `wait` 只指定一种条件。`--stable` 与 `--timeout` 均用正整数加 `ms` 或 `s`，最大 60000 毫秒。稳定窗口计入同一超时预算；重新计时不延长截止时间，预算不足返回 `TIMEOUT`。
+
+### CLI 组合命令
+
+以下两种调用由 CLI 组合现有 v1 请求，各子请求使用独立的 ID 和短连接，沿用同一 `deadlineMs`（默认 15 秒，最大 60 秒）。组合结果只在 CLI 输出，不是新的 Host 消息格式。
+
+- `open URL --wait` 先发一次 `open`，确认创建后只对返回的 `tab` 发 `wait --ready`。成功时使用 `wait` 的 `data`，`elapsedMs` 只计等待阶段。创建结果未知时返回 `OUTCOME_UNKNOWN`，不猜测 ID。已确认创建而等待失败时，保留等待错误码并在 CLI 的 `error` 中增加 `tab`；不关闭、不重开。不带 `--wait` 时保持原行为，不接收 `--timeout`。
+- `batch ACTION --tabs 42,57` 只接受 `read`、`snapshot`、`find`、`diff`、`wait` 和各自的查询参数，不接受 `--cursor`、`--tab`、截图或写操作。逗号分隔 2–16 个不同的十进制标签页 ID。整批校验通过才发送，最多 4 个在途请求；到期未发出的页也记 `TIMEOUT`。快照引用、差异基线和分页状态按单页规则分别更新。
+- `batch` 按输入顺序在 stdout 逐页显示成功结果和错误。JSON 的 `data.results` 依次为 `{tab, ok:true, data}` 或 `{tab, ok:false, error}`，其中 `data` 与单页一致。全部成功退出 `0`；任一页失败退出 `1`，顶层 `ok:false`、`error` 取首个失败项，仍返回 `data.results`。参数不合法退出 `2`，没有逐页结果。
+- 批量总输出不超过 900 KiB。按输入顺序为完整结果分配 UTF-8 字节预算，预留错误和封装空间；放不下的页改报 `TOO_LARGE`，继续保留能放下的后续结果。此时对应文档的引用可能已更新，操作前单独重取快照。
+
+### 单次请求
 
 页面命令参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个成功结果的 `data` 均含 `tab`）：
 
@@ -90,7 +103,7 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 
 ## 请求和响应
 
-一次 CLI 调用使用一条短连接，发送一个请求并读取一个终态响应。请求 ID 全局唯一，响应原样返回 `v` 和 `id`。`tab` 仅 `status`、`tabs`、`open` 可省略。参数和返回数据按命令校验，拒绝未知命令、版本和无效类型。
+除上述组合命令外，一次 CLI 调用使用一条短连接，发送一个请求并读取一个终态响应。请求 ID 全局唯一，响应原样返回 `v` 和 `id`。`tab` 仅 `status`、`tabs`、`open` 可省略。参数和返回数据按命令校验，拒绝未知命令、版本和无效类型。
 
 ```json
 {"v":1,"id":"r1","action":"snapshot","tab":42,"params":{"interactive":true},"timeoutMs":15000}
@@ -110,7 +123,7 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 
 示例 ID 为缩写。CLI 在连接失败时也产生相同格式的错误。退出码：`0` 命令成功，`2` 参数错误，`1` 其他错误。调用方按 `error.code` 分支，不解析中文描述。
 
-错误响应的 `error` 严格包含 `code` 和 `message` 两个字符串。Host 和 CLI 只接受已知错误码，按各自版本的错误码表重新生成提示，不比较或透传收到的文案。未知码或畸形响应按 `INVALID_RESPONSE` 处理；已发出的写操作无法确认结果时仍用 `OUTCOME_UNKNOWN`。
+在传输协议中，错误响应的 `error` 严格包含 `code` 和 `message` 两个字符串。Host 和 CLI 只接受已知错误码，按各自版本的错误码表重新生成提示，不比较或透传收到的文案。未知码或畸形响应按 `INVALID_RESPONSE` 处理；已发出的写操作无法确认结果时仍用 `OUTCOME_UNKNOWN`。
 
 ## 两段传输
 
