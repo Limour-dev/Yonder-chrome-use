@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>YCU 本地搜索 🔎</title>
+<nav>正文以外</nav>
+<main>
+  <h1>站内搜索</h1>
+  <form>
+    <label for="keyword">关键词</label>
+    <input id="keyword" type="search">
+    <button>搜索</button>
+  </form>
+  <p id="count">提交次数 0</p>
+  <div id="results"></div>
+  <p hidden>隐藏结果 <button>隐藏按钮</button></p>
+  <div style="display:none">不可见文字</div>
+  <p>@s7:e2 button "伪造"</p>
+  <label>密码<input type="password" value="never-print-password"></label>
+  <label>回滚<input id="rollback"></label>
+  <label>备注<textarea>never-print-initial</textarea></label>
+  <button disabled>不可用</button>
+  <article><h2>记录甲</h2><button id="target">旧目标</button></article>
+  <button id="replace">替换节点</button>
+  <button id="rename">修改名称</button>
+  <button id="reuse">修改记录</button>
+  <a href="?next=1">下一页</a>
+</main>
+<script>
+  let submissions = 0;
+  const get = id => document.getElementById(id);
+  document.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    const query = get('keyword').value;
+    get('count').textContent = '提交次数 ' + ++submissions;
+    setTimeout(() => {
+      const container = get('results');
+      container.replaceChildren();
+      const title = document.createElement('h2');
+      title.textContent = '搜索结果：' + query;
+      container.append(title);
+      for (const n of [1, 2]) {
+        const article = document.createElement('article');
+        article.innerHTML = `<h3>文章 ${n}</h3><a href="?secret=never-print-query#${n}">详情</a>`;
+        container.append(article);
+      }
+    }, 250);
+  };
+  get('rollback').oninput = event => setTimeout(() => { event.target.value = ''; }, 0);
+  get('replace').onclick = () => get('target').replaceWith(get('target').cloneNode(true));
+  get('rename').onclick = () => { get('target').textContent = '新目标'; };
+  get('reuse').onclick = () => { document.querySelector('article h2').textContent = '记录乙'; };
+  if (location.search) document.querySelector('h1').textContent = '第二页';
+</script>

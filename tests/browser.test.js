@@ -67,3 +67,74 @@ test('worker wake, browser startup and install events share a single connection'
   await new Promise(resolve => setTimeout(resolve, 600));
   assert.equal(ports.length, 2);
 });
+
+test('open preserves the destination, never requests activation and respects site access', async () => {
+  const open = { ...req, action: 'open', params: { url: 'https://example.org/?q=test#first' } };
+  const browser = api([]);
+  let options;
+  browser.tabs.create = async o => { options = o; return { id: 9 }; };
+  assert.deepEqual((await handle(open, browser)).data, { tab: 9 });
+  assert.deepEqual(options, { url: open.params.url, active: false });
+  assert.equal((await handle(open, api([], false))).error.code, 'PERMISSION_DENIED');
+});
+
+function pages(dispatch) {
+  const browser = api([]);
+  const url = 'https://example.org/';
+  browser.tabs.get = async id => ({ id, url, active: false });
+  browser.scripting = {
+    async executeScript({ target, world, args }) {
+      const documentId = 'doc-' + target.tabId;
+      assert.equal(world, 'ISOLATED');
+      if (!args) return [{ documentId, result: { installed: true, url } }];
+      assert.deepEqual(target.documentIds, [documentId]);
+      return [{ documentId, result: await dispatch(target.tabId, ...args) }];
+    },
+  };
+  return browser;
+}
+
+const read = { ...req, action: 'read', tab: 1 };
+const click = { ...read, action: 'click', params: { ref: '@s7:e1' } };
+
+test('target checks do not fall back to another tab or reuse revoked access', async () => {
+  let calls = 0;
+  const browser = pages(() => { calls++; return { data: { dispatched: true } }; });
+  assert.ok((await handle(click, browser)).ok);
+  browser.tabs.get = async () => ({ id: 2, active: true, url: 'https://example.org/' });
+  assert.equal((await handle(click, browser)).error.code, 'TAB_GONE');
+  browser.tabs.get = async () => ({ id: 1, url: 'chrome://settings' });
+  assert.equal((await handle(click, browser)).error.code, 'RESTRICTED_PAGE');
+  browser.permissions.contains = async () => false;
+  assert.equal((await handle(click, browser)).error.code, 'PERMISSION_DENIED');
+  assert.equal(calls, 1);
+});
+
+test('an expired queued call cannot dispatch or unblock its successors; other tabs progress', async () => {
+  const calls = [];
+  const gate = Promise.withResolvers();
+  const browser = pages(async (tab, action) => {
+    calls.push([tab, action]);
+    if (tab === 1) await gate.promise;
+    return { data: { markdown: '', truncated: false } };
+  });
+  const first = handle(read, browser);
+  const expired = handle({ ...click, timeoutMs: 25 }, browser);
+  const last = handle(read, browser);
+  assert.ok((await handle({ ...read, tab: 2 }, browser)).ok);
+  assert.equal((await expired).error.code, 'TIMEOUT');
+  assert.deepEqual(calls, [[1, 'read'], [2, 'read']]);
+  gate.resolve();
+  assert.ok((await first).ok);
+  assert.ok((await last).ok);
+  assert.deepEqual(calls, [[1, 'read'], [2, 'read'], [1, 'read']]);
+});
+
+test('lost renderer reply after click is ambiguous and is never replayed', async () => {
+  let count = 0;
+  const browser = pages(() => { count++; throw new Error('private page content'); });
+  const result = await handle(click, browser);
+  assert.equal(result.error.code, 'OUTCOME_UNKNOWN');
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  assert.equal(count, 1);
+});

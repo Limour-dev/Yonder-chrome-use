@@ -3,7 +3,7 @@
 
 ## 连接 Chrome（Linux）
 
-目前提供 `ycu status` 和 `ycu tabs`。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。页面读取和交互见[开发计划](doc/development.md)。
+支持查看标签页、后台打开网页、读取正文、等待内容、按快照引用填写和点击。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
 
 1. 在 `chrome://extensions` 开启开发者模式，选择「加载已解压的扩展程序」，加载本仓库的 `extension/`。复制扩展 ID，确认站点访问权限为「在所有网站上」。
 2. 在仓库根目录运行 `node native/register.js 扩展ID`，将「扩展ID」替换为上一步复制的 32 个字母。脚本只为当前用户注册 Native Host，不启动 Chrome。
@@ -21,7 +21,23 @@ ln -s "$PWD/src/cli.js" ~/.local/bin/ycu
 
 启动器 `~/.ycu/chrome-host` 固定 Node 和仓库的绝对路径。路径或扩展 ID 变化后重新执行步骤 2、3。卸载时先移除扩展，再删除注册脚本打印的清单文件、启动器和自行创建的命令链接。参见[权限与信任边界](doc/architecture.md)。
 
-开发测试：运行 `node --test`。测试使用临时目录和模拟的 Chrome API，不连接日常浏览器。
+## 后台搜索
+
+从 0.1 升级时，在 `chrome://extensions` 重新加载扩展并确认 `scripting` 权限，执行 `ycu status --json` 确认扩展版本为 `0.2.0`。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+
+```bash
+ycu open https://example.org/search --json
+ycu wait --tab 42 --ready
+ycu snapshot --tab 42 -i
+ycu fill --tab 42 @s7:e1 'Rust 数据库'
+ycu click --tab 42 @s7:e2
+ycu wait --tab 42 --text '搜索结果' --timeout 15s
+ycu read --tab 42
+```
+
+`snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。仅处理 HTTP(S) 主文档的普通 DOM。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
+
+开发测试：`node --test` 默认只用临时目录和模拟的 Chrome API。已连接**独立测试 Profile** 时，运行 `YCU_TEST_CHROME=1 node --test tests/search.test.js` 实测完整链路。测试仅在回环地址临时提供 [测试页](tests/search.html)，会留下两个后台标签页。
 
 ## 开启自动开发
 

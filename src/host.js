@@ -1,5 +1,5 @@
 import { createServer } from 'node:net';
-import { failure, validRequest, validResponse } from '../extension/protocol.js';
+import { failure, lostReply, validRequest, validResponse } from '../extension/protocol.js';
 import { listen } from './ipc.js';
 import { lineDecoder, nativeDecoder, nativeFrame } from './protocol.js';
 
@@ -39,7 +39,7 @@ function accept(socket) {
     request = req;
     seen.add(req.id);
     clearTimeout(timer);
-    timer = setTimeout(() => finish(failure(req.id, 'TIMEOUT')), req.timeoutMs);
+    timer = setTimeout(() => finish(lostReply(req, 'TIMEOUT')), req.timeoutMs);
     pending.set(req.id, { req, finish });
     process.stdout.write(frame);
   });
@@ -56,7 +56,7 @@ function accept(socket) {
 const decodeNative = nativeDecoder(response => {
   const call = pending.get(response?.id);
   if (!call) return; // Late, disconnected or already answered.
-  call.finish(validResponse(response, call.req) ? response : failure(call.req.id, 'INVALID_RESPONSE'));
+  call.finish(validResponse(response, call.req) ? response : lostReply(call.req, 'INVALID_RESPONSE'));
 });
 
 function stop(code = 0) {
@@ -66,7 +66,7 @@ function stop(code = 0) {
   process.stdin.destroy();
   server.close();
   unpublish?.();
-  for (const { req, finish } of pending.values()) finish(failure(req.id, 'NOT_CONNECTED'));
+  for (const { req, finish } of pending.values()) finish(lostReply(req, 'NOT_CONNECTED'));
   for (const socket of clients) if (!socket.writableEnded) socket.destroy();
   // Never stay alive for blocked stdio or a client that stopped reading.
   setTimeout(() => process.exit(code), 1000).unref();

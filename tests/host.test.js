@@ -181,3 +181,31 @@ test('unsafe directories, symlinks and non-socket files are not removed', async 
   assert.equal(await start().exited, 1);
   assert.equal(readFileSync(socket, 'utf8'), 'keep');
 });
+
+test('CLI rejects ambiguous page arguments before connecting and redacts invalid input', async t => {
+  const { cli } = sandbox(t);
+  for (const args of [['read'], ['snapshot', '--tab', '-1'], ['wait', '--tab', '2', '--text', 'secret', '--ready'],
+    ['wait', '--tab', '2', '--ready', '--timeout', '61s'], ['read', '--tab', '2', '--tab', '3'],
+    ['click', '--tab', '2', 'button'], ['fill', '--tab', '2', 'secret'], ['open', 'file:///secret']]) {
+    const result = await cli(...args, '--json');
+    assert.equal(result.code, 2);
+    assert.equal(JSON.parse(result.out).error.code, 'INVALID_REQUEST');
+    assert.doesNotMatch(result.err + result.out, /secret/);
+  }
+});
+
+test('lost Native Port after click returns OUTCOME_UNKNOWN without a second request', async t => {
+  const { cli, start, socket } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const pending = cli('click', '--tab', '7', '@s7:e2', '--json');
+  await waitFor(() => host.frames.length === 1);
+  host.stdin.end();
+  const result = await pending;
+  assert.equal(result.code, 1);
+  assert.equal(JSON.parse(result.out).error.code, 'OUTCOME_UNKNOWN');
+  assert.equal(await host.exited, 0);
+  assert.equal(host.frames.length, 1);
+  assert.equal(host.frames[0].tab, 7);
+  assert.deepEqual(host.frames[0].params, { ref: '@s7:e2' });
+});

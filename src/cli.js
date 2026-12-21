@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
-import { actions, failure, validResponse, VERSION } from '../extension/protocol.js';
+import { parseArgs } from 'node:util';
+import { failure, lostReply, MAX_BYTES, validRequest, validResponse, VERSION } from '../extension/protocol.js';
 import { checkDirectory, checkSocket, socketPath } from './ipc.js';
 import { lineDecoder } from './protocol.js';
 
 function send(request) {
   return new Promise(resolve => {
-    const fail = code => failure(request.id, code);
+    let sent = false;
+    const fail = code => sent ? lostReply(request, code) : failure(request.id, code);
     let socket;
     try {
       checkDirectory();
@@ -25,7 +27,10 @@ function send(request) {
     const decode = lineDecoder(response => {
       finish(validResponse(response, request) ? response : fail('INVALID_RESPONSE'));
     });
-    socket.once('connect', () => socket.write(JSON.stringify(request) + '\n'));
+    socket.once('connect', () => {
+      sent = true;
+      socket.write(JSON.stringify(request) + '\n');
+    });
     socket.once('error', () => finish(fail('NOT_CONNECTED')));
     socket.once('end', () => finish(fail('NOT_CONNECTED')));
     socket.on('data', chunk => {
@@ -40,20 +45,53 @@ function text(data) {
     return data.tabs.map(({ tab, active, title, url }) =>
       `${active ? '*' : '-'} ${tab} ${JSON.stringify(title)} ${url}`).join('\n');
   }
+  if (data.markdown !== undefined) return data.markdown + (data.truncated ? '\n[已截断]' : '');
+  if (data.condition) return `${data.condition} 已满足 · ${data.elapsedMs} ms`;
+  if (data.matched) return '已填写并回读匹配。';
+  if (data.dispatched) return '已派发点击，请核实页面结果。';
+  if (data.tab !== undefined) return `后台标签页 ${data.tab}`;
   return `已连接 · 协议 v${VERSION} · 扩展 ${data.extensionVersion} · 全站访问：${data.siteAccess ? '已授权' : '未授权'}`;
 }
 
+function parse(args, id) {
+  const { values, positionals, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
+    tab: { type: 'string' }, interactive: { type: 'boolean', short: 'i' },
+    ready: { type: 'boolean' }, text: { type: 'string' }, timeout: { type: 'string' },
+  } });
+  if (tokens.filter(t => t.kind === 'option').length !== Object.keys(values).length) return;
+  const [action, ...rest] = positionals;
+  const { tab, timeout, ...params } = values;
+  const req = { v: VERSION, id, action, params, timeoutMs: 15000 };
+  if (tab !== undefined) {
+    if (!/^\d+$/.test(tab)) return;
+    req.tab = Number(tab);
+  }
+  if (timeout !== undefined) {
+    if (action !== 'wait' || !/^\d+(ms|s)$/.test(timeout)) return;
+    req.timeoutMs = parseInt(timeout, 10) * (timeout.endsWith('ms') ? 1 : 1000);
+  }
+  if (action === 'snapshot') params.interactive ??= false;
+  const keys = action === 'open' ? ['url'] : action === 'fill' ? ['ref', 'text'] : action === 'click' ? ['ref'] : [];
+  if (keys.length !== rest.length) return;
+  for (const [i, key] of keys.entries()) {
+    if (Object.hasOwn(params, key)) return;
+    params[key] = rest[i];
+  }
+  return validRequest(req) ? req : undefined;
+}
+
 const args = process.argv.slice(2);
-const json = args.includes('--json');
-if (json) args.splice(args.indexOf('--json'), 1);
+const flag = args.indexOf('--json');
+const json = flag >= 0 && (!args.includes('--') || flag < args.indexOf('--'));
+if (json) args.splice(flag, 1);
 const id = randomUUID();
-const action = args[0];
-const valid = args.length === 1 && actions.includes(action);
-const response = valid
-  ? await send({ v: VERSION, id, action, params: {}, timeoutMs: 15000 })
-  : failure(id, 'INVALID_REQUEST');
+let request;
+try { request = parse(args, id); } catch { /* Never echo invalid arguments. */ }
+const response = !request ? failure(id, 'INVALID_REQUEST')
+  : Buffer.byteLength(JSON.stringify(request)) > MAX_BYTES ? failure(id, 'TOO_LARGE')
+  : await send(request);
 
 if (json) console.log(JSON.stringify(response));
 else if (response.ok) console.log(text(response.data));
 else console.error(`${response.error.code}: ${response.error.message}`);
-process.exitCode = response.ok ? 0 : valid ? 1 : 2;
+process.exitCode = response.ok ? 0 : request ? 1 : 2;

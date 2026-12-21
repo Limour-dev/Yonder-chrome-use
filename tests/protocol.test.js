@@ -55,3 +55,36 @@ test('request and response fields are checked per action', () => {
   const tab = { tab: 1, title: 'test', active: true, url: 'https://example.org/?token=a' };
   assert.equal(validResponse({ ...res, data: { tabs: [tab] } }, req), false);
 });
+
+test('page request schemas require explicit targets, bounded waits and safe open URLs', () => {
+  const ref = '@s7:e1';
+  for (const [action, params, data] of [
+    ['snapshot', { interactive: false }, { snapshotId: 's7', markdown: '', truncated: false }],
+    ['read', {}, { markdown: '正文', truncated: true }],
+    ['wait', { ready: true }, { condition: 'ready', elapsedMs: 15 }],
+    ['wait', { text: '你好' }, { condition: 'text', elapsedMs: 100 }],
+    ['fill', { ref, text: '' }, { matched: true }],
+    ['click', { ref }, { dispatched: true }],
+  ]) {
+    const request = { ...req, action, params, tab: 7 };
+    assert.ok(validRequest(request));
+    for (const tab of [null, '7', 1.5, -1, 2 ** 32]) assert.ok(!validRequest({ ...request, tab }));
+    assert.ok(!validRequest({ ...req, action, params }));
+    assert.ok(!validRequest({ ...request, params: { ...params, extra: 1 } }));
+    const response = { v: 1, id: req.id, ok: true, data: { tab: 7, ...data } };
+    assert.ok(validResponse(response, request));
+    assert.ok(!validResponse(response, { ...request, tab: 8 }));
+    assert.ok(!validResponse({ ...response, data: { ...response.data, text: 'echo' } }, request));
+  }
+  const wait = { ...req, tab: 1, action: 'wait' };
+  for (const params of [{}, { ready: false }, { text: ' ' }, { ready: true, text: 'x' }]) {
+    assert.ok(!validRequest({ ...wait, params }));
+  }
+  assert.ok(!validRequest({ ...wait, action: 'click', params: { ref: 'button' } }));
+  const open = url => ({ ...req, action: 'open', params: { url } });
+  assert.ok(validRequest(open('https://example.org/?q=中文#test')));
+  for (const url of [null, 'example.org', 'file:///tmp', 'javascript:void(0)', 'chrome://settings',
+    'https://user:pass@host/', 'https://chromewebstore.google.com/', 'https://chrome.google.com/webstore']) {
+    assert.ok(!validRequest(open(url)));
+  }
+});

@@ -20,11 +20,24 @@
 | P2 | `scroll --tab ID up` 或 `scroll --tab ID down` | 前后滚动位置或已到边界 |
 | P2 | `back`、`reload`、`close`（均需 `--tab ID`） | 导航请求状态或经核实已关闭 |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.1.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.2.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
 `wait --ready` 只检查主文档加载状态和可读内容，不保证某个业务结果就绪。`--text` 等待规范化可见文本出现。超时必须有界；默认 15 秒，首版最大 60 秒。等待不得触发重复导航、点击或表单提交。不要基于单个关键词断言站点拒绝访问。
+
+P1 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个成功结果的 `data` 均含 `tab`）：
+
+| 命令 | `params` | `data` 中的额外字段 |
+| --- | --- | --- |
+| `open` | `{"url":"https://example.org/"}`，不接受 URL 用户名或密码 | 无 |
+| `snapshot` | `{"interactive":false}` | `snapshotId`、`markdown`、`truncated` |
+| `read` | `{}` | `markdown`、`truncated` |
+| `wait` | `{"ready":true}` 或 `{"text":"搜索结果"}` | `condition`（`ready` 或 `text`）、`elapsedMs` |
+| `fill` | `{"ref":"@s7:e1","text":"关键词"}` | `matched: true` |
+| `click` | `{"ref":"@s7:e2"}` | `dispatched: true` |
+
+`--timeout` 接受正整数加 `ms` 或 `s`，例如 `500ms`、`15s`。传入以 `-` 开头的填写内容时用 `ycu fill --tab 42 @s7:e1 -- '-test'`。不要将密码等秘密作为命令行参数传递。
 
 ## 请求和响应
 
@@ -43,7 +56,7 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 ```
 
 ```json
-{"v":1,"id":"r2","ok":false,"error":{"code":"STALE_REF","message":"页面或元素已变化，请重新获取快照。","tab":42}}
+{"v":1,"id":"r2","ok":false,"error":{"code":"STALE_REF","message":"页面或元素已变化，请重新获取快照。"}}
 ```
 
 示例 ID 为缩写。CLI 在连接失败时也产生相同格式的错误。退出码：`0` 命令成功，`2` 参数错误，`1` 其他错误。调用方按 `error.code` 分支，不解析中文描述。
@@ -67,7 +80,8 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `INVALID_REQUEST` / `TOO_LARGE` | 修正参数或缩小读取范围 |
 | `TAB_GONE` / `RESTRICTED_PAGE` | 核实页面列表，不自动换成前台标签 |
 | `STALE_REF` | 重新快照，核实目标后使用新引用 |
-| `UNSUPPORTED_ACTION` | 返回元素支持的操作；不猜测相近动作 |
+| `UNSUPPORTED_ACTION` | 检查快照中列出的可用操作；不猜测相近动作 |
+| `VALUE_MISMATCH` | 输入回读不匹配或控件被替换，先核实再决定下一步 |
 | `TIMEOUT` | 指定条件未按时满足；可先处理无依赖的其他工作 |
 | `OUTCOME_UNKNOWN` | 写操作可能已到页面但响应丢失；先读取实际状态，禁止自动重放 |
 

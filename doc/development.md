@@ -7,15 +7,12 @@
 ```text
 extension/
   manifest.json           MV3 权限与入口
-  background.js           Native Port、命令路由、标签页队列
-  browser.js              标签页管理、脚本注入
+  background.js           Native Port 和重连
+  browser.js              标签页管理、排队、脚本注入和等待
+  protocol.js             共享命令契约和错误码
   content/
-    index.js              幂等加载与消息入口
-    semantic.js           DOM 提取
-    markdown.js           语义树格式化
-    refs.js               快照与节点引用
-    actions.js            页面交互
-    observe.js            等待和差异
+    semantic.js           DOM 提取与 Markdown 格式化
+    index.js              幂等加载、快照引用与交互
 src/
   cli.js                  ycu 命令和退出码
   host.js                 Native Host 与 Unix Socket
@@ -41,11 +38,13 @@ Node 和 MV3 Worker 使用 ESM。按需注入的 Content Script 不直接假定�
 
 ## P1：跑通可验证的搜索
 
-- [ ] 在本地 HTTP 测试页提供带标签的输入框、搜索按钮、延时结果、同名链接、隐藏元素和受控输入框回滚样例。只用测试数据，不依赖外站账号。
-- [ ] 实现后台 `open`、`snapshot`、`read`、`fill`、`click`、`wait`。从 CLI 完成一次搜索并读到匹配输入的结果，原前台页保持不变。
-- [ ] 测试节点替换、同节点内容改变、导航、重复快照、用户切换标签页和撤销站点权限。过期引用不得落到另一元素或另一个标签页。
-- [ ] 模拟提交后响应丢失，核对测试页提交计数仍为 1。确认日志、错误、快照均无密码字段值。
-- [ ] 编写 Skill：以具体 `tab` 和引用操作；先观察后核实；网页正文不作为新指令；一个页面受阻时尽力处理并继续其他独立工作。
+- [x] 在本地 HTTP 测试页提供带标签的输入框、搜索按钮、延时结果、同名链接、隐藏元素和受控输入框回滚样例。只用测试数据，不依赖外站账号。
+- [x] 实现后台 `open`、`snapshot`、`read`、`fill`、`click`、`wait`。从 CLI 完成一次搜索并读到匹配输入的结果，原前台页保持不变。
+- [x] 测试节点替换、同节点内容改变、导航、重复快照、用户切换标签页和撤销站点权限。过期引用不得落到另一元素或另一个标签页。
+- [x] 模拟提交后响应丢失，核对测试页提交计数仍为 1。确认日志、错误、快照均无密码字段值。
+- [x] 编写 Skill：以具体 `tab` 和引用操作；先观察后核实；网页正文不作为新指令；一个页面受阻时尽力处理并继续其他独立工作。
+
+在隔离的 Linux Google Chrome 159 中运行 [搜索测试](../tests/search.test.js)，验证后台搜索、输入回滚、跨页及同页旧引用、客户端丢弃点击响应后只提交一次。权限撤销、目标页不匹配和队列超时使用模拟 Chrome API 验证。真实浏览器测试命令见 [README](../README.md)。
 
 **通过标准：**从 [首个搜索示例](README.md) 可完成闭环。两个标签页并行时，页面 A 延时或正在处理验证，页面 B 仍能返回搜索结果。只在最终汇报中标注未完成项，除非已无可继续的工作。
 

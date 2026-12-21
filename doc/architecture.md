@@ -14,7 +14,7 @@
              MV3 Service Worker
                  ├─ chrome.tabs：标签页与导航
                  └─ chrome.scripting：按需注入隔离世界
-                          │ chrome.tabs.sendMessage
+                          │ executeScript → documentId
                     Content Script → 当前文档的 DOM
 ```
 
@@ -27,22 +27,9 @@
 3. 确保 Chrome 从桌面启动时也能找到 Node。注册时解析 Node 绝对路径，不能依赖交互式 shell 的版本管理器。Host 注册与安装浏览器是两件事。首次注册后重载扩展，检查 `ycu status --json`。
 4. 将 `ycu` 和 Skill 提供给本地 Agent。之后正常使用不需要点击插件。Chrome 未运行时返回 `NOT_CONNECTED`，不代为开启。
 
-### MV3 清单（后续页面操作阶段草案）
+### MV3 清单
 
-当前 [P0 清单](../extension/manifest.json) 只申请 `nativeMessaging` 和 HTTP(S) 站点访问，禁止隐身模式。站点权限已允许读取对应标签页的标题和 URL，不额外申请 `tabs`、`scripting` 或 `storage`。
-
-```json
-{
-  "manifest_version": 3,
-  "name": "Yonder Chrome",
-  "version": "0.1.0",
-  "permissions": ["tabs", "scripting", "nativeMessaging", "storage"],
-  "host_permissions": ["http://*/*", "https://*/*"],
-  "background": {"service_worker": "background.js", "type": "module"}
-}
-```
-
-不依赖 `activeTab`，不静态注入所有网站。`storage` 只用于 `storage.session` 中的临时元数据，例如本次浏览器会话中由工具创建的标签页 ID。没有 `cookies`、`debugger`、本地文件或隐身访问需求。全站授权本身已能读取大量登录后内容，应把扩展和该系统用户下的程序视为高信任组件。
+当前[清单](../extension/manifest.json)只申请 `nativeMessaging`、`scripting` 和 HTTP(S) 站点访问，禁止隐身模式。站点权限已允许读取对应标签页的标题和 URL，不申请 `tabs`、`storage`、`cookies` 或 `debugger`。不依赖 `activeTab`，不静态注入所有网站。全站授权本身已能读取大量登录后内容，应把扩展和该系统用户下的程序视为高信任组件。
 
 ## 生命周期与职责
 
@@ -56,7 +43,7 @@
 
 - 扩展安装、浏览器启动和 Worker 唤醒时走同一个幂等连接入口。扩展调用 `connectNative`，Chrome 启动 Host；不能由 CLI 直接启动一个脱离 Chrome 的 Host。
 - Port 断开后清理挂起请求，采用有上限的退避重连。Worker 可被回收；不依赖其内存永久存在。Host 在 stdin 结束时退出。出现第二个 Profile 时拒绝抢占已有 Socket。
-- 首次操作某页时先探测 Content Script；不存在才通过 `executeScript` 加载。按文档幂等初始化，避免重复监听。导航后重新确认文档，不能把上一页的操作转交给新页面。
+- 每次访问页面用 `executeScript` 探测主文档，按返回的 `documentId` 在隔离世界按需加载普通脚本并派发固定动作。每次派发由 Chrome 再检查权限。写操作要求该文档已持有对应引用；不在新文档恢复或重试。
 - `open` 默认 `active: false`。不切换前台、不自动关闭用户标签页。后台节流、页面被冻结或站点要求前台交互时，报告实际状态，不擅自抢焦点。
 
 ## 信任边界

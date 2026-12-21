@@ -1,4 +1,7 @@
-import { failure, MAX_BYTES, publicUrl, validRequest, VERSION } from './protocol.js';
+import { failure, lostReply, MAX_BYTES, publicUrl, validRequest, VERSION } from './protocol.js';
+
+const queues = new Map();
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function describe(tab) {
   if (tab.incognito || !Number.isSafeInteger(tab.id) || tab.id < 0) return null;
@@ -7,24 +10,103 @@ function describe(tab) {
   return { tab: tab.id, title: tab.title ?? '', url, active: tab.active };
 }
 
+function success(id, data) {
+  const res = { v: VERSION, id, ok: true, data };
+  return new TextEncoder().encode(JSON.stringify(res)).length > MAX_BYTES
+    ? failure(id, 'TOO_LARGE') : res;
+}
+
+// Pin both installation and dispatch to the probed main document. executeScript
+// also rechecks Chrome's current host permissions on each call.
+async function pageCommand(req, api, url, deadline) {
+  const target = { tabId: req.tab };
+  const execute = options => api.scripting.executeScript({ target, world: 'ISOLATED', ...options });
+  const [probe] = await execute({ func: () => ({ url: location.href, installed: typeof globalThis.ycu === 'function' }) });
+  if (!probe?.documentId || probe.result?.url !== url) return { error: 'STALE_REF' };
+  target.documentIds = [probe.documentId];
+  if (!probe.result.installed) {
+    if (req.params.ref) return { error: 'STALE_REF' };
+    await execute({ files: ['content/semantic.js', 'content/index.js'] });
+  }
+  if (Date.now() >= deadline) return { error: 'TIMEOUT' };
+  try {
+    const [reply] = await execute({
+      func: (...args) => globalThis.ycu(...args),
+      args: [req.action, req.params, url, deadline],
+    });
+    if (reply?.result) return reply.result;
+  } catch { /* Navigation or the renderer may have interrupted dispatch. */ }
+  return { error: lostReply(req, 'BROWSER_ERROR').error.code };
+}
+
+async function run(req, api, start) {
+  const { action, id, tab, params } = req;
+  const deadline = start + req.timeoutMs;
+  const manifest = api.runtime.getManifest();
+  while (Date.now() < deadline) {
+    const siteAccess = await api.permissions.contains({ origins: manifest.host_permissions });
+    if (action === 'status') return success(id, { extensionVersion: manifest.version, siteAccess });
+    if (!siteAccess) return failure(id, 'PERMISSION_DENIED');
+    if (action === 'tabs') return success(id, { tabs: (await api.tabs.query({})).map(describe).filter(Boolean) });
+    if (Date.now() >= deadline) break;
+    if (action === 'open') {
+      const created = await api.tabs.create({ url: params.url, active: false });
+      return success(id, { tab: created.id });
+    }
+    const current = await api.tabs.get(tab).catch(() => null);
+    if (!current || current.id !== tab) return failure(id, 'TAB_GONE');
+    // A newly created tab can have only a pending URL. Never read the
+    // previous document as the result of an in-progress navigation.
+    if (current.incognito || (current.pendingUrl && !publicUrl(current.pendingUrl))) {
+      return failure(id, 'RESTRICTED_PAGE');
+    }
+    if (current.pendingUrl || (!current.url && current.status === 'loading')) {
+      if (action !== 'wait') return failure(id, params.ref ? 'STALE_REF' : 'BROWSER_ERROR');
+    } else {
+      if (!publicUrl(current.url)) return failure(id, 'RESTRICTED_PAGE');
+      let result;
+      try {
+        result = await pageCommand(req, api, current.url, deadline);
+      } catch {
+        return failure(id, 'RESTRICTED_PAGE');
+      }
+      if (action !== 'wait') {
+        return result.error ? failure(id, result.error) : success(id, { tab, ...result.data });
+      }
+      if (result.data?.satisfied && Date.now() < deadline) {
+        return success(id, { tab, condition: params.ready ? 'ready' : 'text', elapsedMs: Date.now() - start });
+      }
+    }
+    await sleep(Math.min(150, deadline - Date.now()));
+  }
+  return failure(id, 'TIMEOUT');
+}
+
 export async function handle(req, api = chrome) {
   if (!validRequest(req)) return failure(req?.id, 'INVALID_REQUEST');
-  const { id } = req;
-  try {
-    const manifest = api.runtime.getManifest();
-    const siteAccess = await api.permissions.contains({ origins: manifest.host_permissions });
-    let data;
-    if (req.action === 'status') {
-      data = { extensionVersion: manifest.version, siteAccess };
-    } else if (req.action === 'tabs') {
-      if (!siteAccess) return failure(id, 'PERMISSION_DENIED');
-      const tabs = await api.tabs.query({});
-      data = { tabs: tabs.map(describe).filter(Boolean) };
-    }
-    const res = { v: VERSION, id, ok: true, data };
-    return new TextEncoder().encode(JSON.stringify(res)).length > MAX_BYTES
-      ? failure(id, 'TOO_LARGE') : res;
-  } catch {
-    return failure(id, 'BROWSER_ERROR');
-  }
+  const start = Date.now();
+  const previous = queues.get(req.tab) ?? Promise.resolve();
+  // A short queued timeout must not let later calls overtake a longer one.
+  // Bound the renderer call too: content checks this same deadline before
+  // any side effect, even if a frozen document wakes up later.
+  let started = false;
+  let expired = false;
+  let timer;
+  const timeout = new Promise(resolve => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve(started ? lostReply(req, 'TIMEOUT') : failure(req.id, 'TIMEOUT'));
+    }, req.timeoutMs);
+  });
+  const task = previous.then(() => {
+    if (expired) return timeout;
+    started = true;
+    return Promise.race([run(req, api, start), timeout]);
+  }).catch(() => failure(req.id, 'BROWSER_ERROR'));
+  if (req.tab !== undefined) queues.set(req.tab, task);
+  task.then(() => {
+    clearTimeout(timer);
+    if (queues.get(req.tab) === task) queues.delete(req.tab);
+  });
+  return Promise.race([task, timeout]);
 }

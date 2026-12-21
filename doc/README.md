@@ -1,6 +1,6 @@
 # Yonder Chrome · 开发设计
 
-状态：已实现 Linux 版 `status` 和 `tabs`（[安装说明](../README.md)）。其余命令与示例仍是开发契约。
+状态：Linux 版已实现 P0 和 P1 命令（[安装说明](../README.md)）。P2 命令仍是开发契约。
 
 目标：让本地 Yonder Agent 通过命令行读写用户正在使用的 Chrome。人看渲染后的网页，Agent 看带元素引用的 Markdown。两者操作同一份页面，不复制登录状态。
 
@@ -18,9 +18,8 @@ ycu snapshot --tab 42 -i
 假设页面返回：
 
 ```text
-# 站内搜索
-@s7:e1 textbox "关键词"
-@s7:e2 button "搜索"
+@s7:e1 textbox "关键词" empty fill
+@s7:e2 button "搜索" click
 ```
 
 ```bash

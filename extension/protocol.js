@@ -1,17 +1,23 @@
 // Shared by the MV3 worker, Native Host and CLI. Keep this module browser-safe.
 export const VERSION = 1;
 export const MAX_BYTES = 900 * 1024;
-export const actions = ['status', 'tabs'];
+const writes = ['open', 'fill', 'click'];
 
 const messages = {
-  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs [--json]',
+  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|snapshot|read|wait|fill|click [参数] [--json]',
   INVALID_RESPONSE: '浏览器返回了无效响应。',
   NOT_CONNECTED: '未连接到扩展，请检查 Chrome、扩展和 Native Host 注册。',
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',
   TOO_LARGE: '消息超过 900 KiB。',
   TIMEOUT: '请求超时。',
   BUSY: '请求过多，请稍后再试。',
-  BROWSER_ERROR: '无法读取浏览器状态。',
+  BROWSER_ERROR: '浏览器操作失败。',
+  TAB_GONE: '目标标签页不存在。',
+  RESTRICTED_PAGE: '无法访问目标页面。',
+  STALE_REF: '页面或元素已变化，请重新获取快照。',
+  UNSUPPORTED_ACTION: '目标元素不支持此操作。',
+  VALUE_MISMATCH: '输入后回读不匹配。',
+  OUTCOME_UNKNOWN: '操作结果未知，请先核实页面状态，不要重复执行。',
 };
 
 export function validId(id) {
@@ -22,29 +28,56 @@ export function failure(id, code) {
   return { v: VERSION, id: validId(id) ? id : null, ok: false, error: { code, message: messages[code] } };
 }
 
+// Once a write has left this process, losing its reply is not proof of failure.
+export function lostReply(req, code) {
+  return failure(req.id, writes.includes(req.action) ? 'OUTCOME_UNKNOWN' : code);
+}
+
 function fields(value, ...names) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     && Object.keys(value).length === names.length && names.every(k => Object.hasOwn(value, k));
 }
 
-export function validRequest(req) {
-  return fields(req, 'v', 'id', 'action', 'params', 'timeoutMs')
-    && req.v === VERSION && validId(req.id) && actions.includes(req.action)
-    && fields(req.params) && Number.isInteger(req.timeoutMs) && req.timeoutMs > 0 && req.timeoutMs <= 60000;
-}
-
 export function publicUrl(raw) {
   if (typeof raw !== 'string' || !URL.canParse(raw)) return null;
   const url = new URL(raw);
+  const host = url.hostname.replace(/\.$/, '');
   if (!['http:', 'https:'].includes(url.protocol)
-    || url.hostname === 'chromewebstore.google.com'
-    || (url.hostname === 'chrome.google.com' && /^\/webstore(?:\/|$)/.test(url.pathname))) return null;
+    || host === 'chromewebstore.google.com'
+    || (host === 'chrome.google.com' && /^\/webstore(?:\/|$)/.test(url.pathname))) return null;
   return url.origin + url.pathname;
+}
+
+function validUrl(raw) {
+  if (!publicUrl(raw) || !/^https?:\/\//i.test(raw) || /[\s\x00-\x1f\x7f\\]/.test(raw)) return false;
+  const url = new URL(raw);
+  return !url.username && !url.password;
+}
+
+const tabId = id => Number.isInteger(id) && id >= 0 && id <= 2147483647;
+const ref = value => typeof value === 'string' && /^@s[a-z0-9]{1,64}:e[1-9]\d{0,8}$/.test(value);
+
+export function validRequest(req) {
+  const page = !['status', 'tabs', 'open'].includes(req?.action);
+  if (!fields(req, 'v', 'id', 'action', 'params', 'timeoutMs', ...(page ? ['tab'] : []))
+    || req.v !== VERSION || !validId(req.id) || (page && !tabId(req.tab))
+    || !Number.isInteger(req.timeoutMs) || req.timeoutMs <= 0 || req.timeoutMs > 60000) return false;
+  const p = req.params;
+  switch (req.action) {
+    case 'status': case 'tabs': case 'read': return fields(p);
+    case 'open': return fields(p, 'url') && validUrl(p.url);
+    case 'snapshot': return fields(p, 'interactive') && typeof p.interactive === 'boolean';
+    case 'wait': return (fields(p, 'ready') && p.ready === true)
+      || (fields(p, 'text') && typeof p.text === 'string' && !!p.text.trim());
+    case 'fill': return fields(p, 'ref', 'text') && ref(p.ref) && typeof p.text === 'string';
+    case 'click': return fields(p, 'ref') && ref(p.ref);
+    default: return false;
+  }
 }
 
 function validTab(tab) {
   return fields(tab, 'tab', 'title', 'url', 'active')
-    && Number.isSafeInteger(tab.tab) && tab.tab >= 0 && typeof tab.title === 'string'
+    && tabId(tab.tab) && typeof tab.title === 'string'
     && typeof tab.url === 'string' && publicUrl(tab.url) === tab.url && typeof tab.active === 'boolean';
 }
 
@@ -53,13 +86,26 @@ export function validResponse(res, req) {
   if (res.ok === false) {
     return fields(res, 'v', 'id', 'ok', 'error') && fields(res.error, 'code', 'message')
       && typeof res.error.code === 'string' && Object.hasOwn(messages, res.error.code)
-      && typeof res.error.message === 'string';
+      && res.error.message === messages[res.error.code];
   }
   if (res.ok !== true || !fields(res, 'v', 'id', 'ok', 'data')) return false;
   const { data } = res;
-  if (req.action === 'status') {
-    return fields(data, 'extensionVersion', 'siteAccess') && typeof data.extensionVersion === 'string'
+  if (req.tab !== undefined && data?.tab !== req.tab) return false;
+  switch (req.action) {
+    case 'status': return fields(data, 'extensionVersion', 'siteAccess') && typeof data.extensionVersion === 'string'
       && /^\d+(?:\.\d+){0,3}$/.test(data.extensionVersion) && typeof data.siteAccess === 'boolean';
+    case 'tabs': return fields(data, 'tabs') && Array.isArray(data.tabs) && data.tabs.every(validTab);
+    case 'open': return fields(data, 'tab') && tabId(data.tab);
+    case 'snapshot': return fields(data, 'tab', 'snapshotId', 'markdown', 'truncated')
+      && typeof data.snapshotId === 'string' && /^s[a-z0-9]{1,64}$/.test(data.snapshotId)
+      && typeof data.markdown === 'string' && typeof data.truncated === 'boolean';
+    case 'read': return fields(data, 'tab', 'markdown', 'truncated')
+      && typeof data.markdown === 'string' && typeof data.truncated === 'boolean';
+    case 'wait': return fields(data, 'tab', 'condition', 'elapsedMs')
+      && data.condition === (req.params.ready ? 'ready' : 'text')
+      && Number.isInteger(data.elapsedMs) && data.elapsedMs >= 0 && data.elapsedMs <= req.timeoutMs;
+    case 'fill': return fields(data, 'tab', 'matched') && data.matched === true;
+    case 'click': return fields(data, 'tab', 'dispatched') && data.dispatched === true;
+    default: return false;
   }
-  return req.action === 'tabs' && fields(data, 'tabs') && Array.isArray(data.tabs) && data.tabs.every(validTab);
 }
