@@ -210,7 +210,7 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
   }
 });
 
-test('run reads bounded UTF-8 source locally, prints the returned JSON and treats disconnect as a lost write', async t => {
+test('run reads bounded UTF-8 source locally, prints Markdown and treats disconnect as a lost write', async t => {
   const { cli, home, start, socket } = sandbox(t);
   const path = join(home, 'private 操作.js');
   const args = ['run', '--tab', '7', path, '--timeout', '3s'];
@@ -232,13 +232,40 @@ test('run reads bounded UTF-8 source locally, prints the returned JSON and treat
   assert.deepEqual(req, { v: 1, id: req.id, action: 'run', tab: 7, params: { code }, timeoutMs: 3000 });
   const data = { tab: 7, result: { x: '测试 🦊' } };
   host.stdin.write(nativeFrame({ v: 1, id: req.id, ok: true, data }));
-  assert.deepEqual(await pending, { code: 0, out: '{"x":"测试 🦊"}\n', err: '' });
+  assert.deepEqual(await pending, { code: 0, out: '- x: 测试 🦊\n', err: '' });
   const lost = cli(...args, '--json');
   await waitFor(() => host.frames.length === 2);
   host.stdin.end();
   assert.equal(JSON.parse((await lost).out).error.code, 'OUTCOME_UNKNOWN');
   assert.equal(await host.exited, 0);
   assert.equal(host.frames.length, 2);
+});
+
+test('run preserves Markdown strings and renders nested lists unless --json is explicit', async t => {
+  const { cli, home, start, socket } = sandbox(t);
+  const path = join(home, 'task.js');
+  writeFileSync(path, 'return document.title;');
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const nested = { title: '示例', items: ['第一行\n第二行', false, 0, null] };
+  for (const [result, expected] of [
+    ['# 标题\n\n正文', '# 标题\n\n正文\n'],
+    [nested, '- title: 示例\n- items:\n  - 第一行\n    第二行\n  - false\n  - 0\n  - null\n'],
+    [nested, null],
+  ]) {
+    const pending = cli('run', '--tab', '7', path, ...(expected === null ? ['--json'] : []));
+    await waitFor(() => host.frames.length === 1);
+    const { id } = host.frames.shift();
+    const response = { v: 1, id, ok: true, data: { tab: 7, result } };
+    host.stdin.write(nativeFrame(response));
+    const { out, err, code } = await pending;
+    assert.equal(code, 0);
+    assert.equal(err, '');
+    if (expected === null) assert.deepEqual(JSON.parse(out), response);
+    else assert.equal(out, expected);
+  }
+  host.stdin.end();
+  assert.equal(await host.exited, 0);
 });
 
 test('lost Native Port after click returns OUTCOME_UNKNOWN without a second request', async t => {
@@ -301,7 +328,7 @@ test('CLI and Host preserve legacy read and expose only validated continuation t
     [['--frames', '--limit', '20'], { frames: true, limit: 20 }, { nextCursor: cursor }, /--tab 7 --cursor/],
     [['--limit', '20'], { limit: 20 }, { nextCursor: cursor }, new RegExp(`续读：ycu read --tab 7 --cursor ${cursor}`)],
     [['--cursor', cursor], { cursor }, { nextCursor: null }, /总上限/],
-    [['--cursor', cursor], { cursor }, { nextCursor: null, truncated: false }, /^正文\n$/],
+    [['--cursor', cursor], { cursor }, { nextCursor: null, truncated: false }, /^正文\n\[已读完\]\n$/],
   ]) {
     const pending = cli('read', '--tab', '7', ...args);
     await waitFor(() => host.frames.length === 1);

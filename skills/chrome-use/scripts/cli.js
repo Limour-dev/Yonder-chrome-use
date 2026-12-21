@@ -40,8 +40,24 @@ function send(request) {
   });
 }
 
-function text(data, params) {
-  if (Object.hasOwn(data, 'result')) return JSON.stringify(data.result);
+function resultMarkdown(value, indent = '') {
+  if (value === null || typeof value !== 'object') {
+    const text = String(value).replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+    return text.replaceAll('\n', '\n' + indent);
+  }
+  const list = Array.isArray(value);
+  const entries = Object.entries(value);
+  if (!entries.length) return list ? '（空列表）' : '（空对象）';
+  const childIndent = indent + '  ';
+  return entries.map(([key, item]) => {
+    const label = list ? '-' : `- ${resultMarkdown(key, childIndent)}:`;
+    const separator = item !== null && typeof item === 'object' ? '\n' + childIndent : ' ';
+    return label + separator + resultMarkdown(item, childIndent);
+  }).join('\n' + indent);
+}
+
+function markdown(data, params) {
+  if (Object.hasOwn(data, 'result')) return resultMarkdown(data.result);
   if (data.tabs) {
     if (!data.tabs.length) return '没有可用的 HTTP(S) 标签页。';
     return data.tabs.map(({ tab, active, title, url }) =>
@@ -51,8 +67,8 @@ function text(data, params) {
     const header = data.reset === undefined ? '' : `[${data.reset ? '完整快照' : '差异'} ${data.snapshotId}]\n`;
     const body = data.reset === false && !data.markdown ? '没有语义变化。' : data.markdown;
     if (data.nextCursor) return `${body}\n[续读：ycu read --tab ${data.tab} --cursor ${data.nextCursor}]`;
+    if (data.nextCursor === null) return `${body}\n[${data.truncated ? '已达分页正文总上限，后文未读取' : '已读完'}]`;
     if (data.truncated && !data.snapshotId) {
-      if (data.nextCursor === null) return `${body}\n[已达分页正文总上限，后文未读取]`;
       const frames = params.frames ? ' --frames' : '';
       return `${body}\n[已截断，可分页：ycu read --tab ${data.tab}${frames} --limit 12000]`;
     }
@@ -134,6 +150,6 @@ const response = !request ? failure(id, 'INVALID_REQUEST')
   : await send(request);
 
 if (json) console.log(JSON.stringify(response));
-else if (response.ok) console.log(text(response.data, request.params));
+else if (response.ok) console.log(markdown(response.data, request.params));
 else console.error(`${response.error.code}: ${response.error.message}`);
 process.exitCode = response.ok ? 0 : (!request || fileError === 'SCRIPT_FILE_ERROR' ? 2 : 1);

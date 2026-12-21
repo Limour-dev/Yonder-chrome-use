@@ -35,7 +35,7 @@ Node 和 MV3 Worker 使用 ESM。按需注入的 Content Script 不直接假定�
 - [x] 用 Node 内置测试覆盖协议拆包、粘包、中文及 emoji 字节长度、畸形长度、断线、重复 ID 和乱序响应。
 - [x] 实现 `status`、`tabs` 的完整往返；比较 CLI 报告与隔离测试浏览器里实际打开的标签页。
 - [x] 检查 Socket 权限、竞争实例、陈旧文件清理、Native Port 断开后退出和 Host 重连。
-- [ ] 按[安装说明](../README.md)持久加载扩展，确认完整退出并重开 Chrome 后无需点击扩展即可再次执行 `ycu status --json`。若 Chrome 启用了后台运行，按 Native Port 实际断开验收。
+- [ ] 按[安装说明](../README.md)持久加载扩展，确认完整退出并重开 Chrome 后无需点击扩展即可再次执行 `ycu status`。若 Chrome 启用了后台运行，按 Native Port 实际断开验收。
 
 已用隔离的 Linux Google Chrome 159 临时加载扩展，核对空列表、两个本地 HTTP 标签页、中文及 emoji 标题、活动页与 URL 脱敏。终止测试 Host 后扩展自动重连，关闭 Chrome 后 Socket 消失。临时加载的扩展不随 Profile 重启保留。
 

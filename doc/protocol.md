@@ -2,7 +2,7 @@
 
 [返回索引](README.md) · [页面语义](semantic-dom.md)
 
-约定：命令名 `ycu`。默认输出适合 Agent 阅读的文本；`--json` 时 stdout 只有一个 JSON 对象，诊断走 stderr。所有针对已有页面的命令必须显式指定 `--tab ID`，没有隐式「最近使用页」。
+约定：命令名 `ycu`。默认在 stdout 输出简洁的 Markdown，错误以 `错误码: 消息` 写入 stderr。仅显式加 `--json` 时，stdout 输出一个完整的 JSON 响应（包括错误）。所有针对已有页面的命令必须显式指定 `--tab ID`，没有隐式「最近使用页」。
 
 ## 命令面
 

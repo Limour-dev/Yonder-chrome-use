@@ -9,8 +9,8 @@
 用户通过微信说「帮我在站内搜索 Rust 数据库，列出前三条结果」。微信消息由 Yonder 接收；本项目只负责本机浏览器操作。
 
 ```bash
-ycu status --json
-ycu open https://example.org/search --json  # 示例地址；假设返回 tab=42
+ycu status
+ycu open https://example.org/search  # 示例地址；假设返回 tab=42
 ycu wait --tab 42 --ready --timeout 15s
 ycu snapshot --tab 42 -i
 ```
