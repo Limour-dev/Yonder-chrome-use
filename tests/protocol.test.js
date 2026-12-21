@@ -61,6 +61,8 @@ test('page request schemas require explicit targets, bounded waits and safe open
   for (const [action, params, data] of [
     ['snapshot', { interactive: false }, { snapshotId: 's7', markdown: '', truncated: false }],
     ['read', {}, { markdown: '正文', truncated: true }],
+    ['read', { frames: true }, { markdown: '[iframe 未读取]', truncated: false }],
+    ['read', { frames: true, limit: 8 }, { markdown: '正文', truncated: false, nextCursor: null }],
     ['read', { limit: 2 }, { markdown: '🚀', truncated: true, nextCursor: 'c' + '1'.repeat(32) }],
     ['read', { cursor: 'c' + '1'.repeat(32) }, { markdown: '末尾', truncated: false, nextCursor: null }],
     ['diff', {}, { snapshotId: 's8', markdown: '', truncated: false, reset: false }],
@@ -100,6 +102,7 @@ test('paged reads validate limits, cursors and progress independently of legacy 
   const cursor = 'c' + 'f'.repeat(32);
   const read = { ...req, tab: 1, action: 'read', params: { limit: 2 } };
   for (const params of [{ limit: 1 }, { limit: 120001 }, { limit: '10' }, { limit: 5.5 }, { cursor, limit: 10 },
+    { frames: false }, { frames: 'true' }, { frames: true, limit: 1 }, { frames: true, cursor },
     { cursor: null }, { cursor: 'c7' }, { cursor: cursor + 'a' }, { cursor: cursor.slice(1) + ';' }]) {
     assert.equal(validRequest({ ...read, params }), false);
   }

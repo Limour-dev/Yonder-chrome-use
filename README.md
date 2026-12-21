@@ -23,7 +23,7 @@ ln -s "$PWD/src/cli.js" ~/.local/bin/ycu
 
 ## 后台搜索
 
-升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status --json` 确认扩展版本为 `0.4.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status --json` 确认扩展版本为 `0.5.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search --json
@@ -35,7 +35,13 @@ ycu wait --tab 42 --text '搜索结果' --timeout 15s
 ycu read --tab 42
 ```
 
-`snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。仅处理 HTTP(S) 主文档的普通 DOM。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
+`snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。默认处理 HTTP(S) 主文档的普通 DOM。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
+
+## 读取同源子页
+
+正文出现 `[iframe 未读取]` 时，可用 `ycu read --tab 42 --frames` 在原位置展开同源 HTTP(S) 子页。`[iframe 1]` 和 `[/iframe 1]` 标出子页范围，编号不能用于点击或填写。跨源、不可访问或仍在加载的子页保留未读标记。`wait`、快照和交互仍只针对主文档。
+
+长文用 `ycu read --tab 42 --frames --limit 12000 --json` 开始分页。续读只传 `--cursor`，不重复传 `--frames`。
 
 ## 分页读取长文
 
@@ -62,7 +68,7 @@ ycu diff --tab 42 --json
 
 `ycu back --tab 42` 只返回可确认的同源上一页。`ycu reload --tab 42` 请求刷新。导航后用 `wait --text` 和 `read` 核实实际内容。`ycu close --tab 42` 拒绝关闭窗口的活动页，成功表示已核实目标消失。
 
-开发测试：`node --test` 默认只用临时目录和模拟的 Chrome API。已连接**独立测试 Profile** 时，运行 `YCU_TEST_CHROME=1 node --test tests/search.test.js` 实测完整链路。测试仅在回环地址临时提供 [测试页](tests/search.html)，成功时关闭本次创建的两个后台标签页。
+开发测试：`node --test` 默认只用临时目录和模拟的 Chrome API。已连接**独立测试 Profile** 时，运行 `YCU_TEST_CHROME=1 node --test tests/search.test.js` 实测完整链路。测试仅在回环地址临时提供[搜索页](tests/search.html)和嵌套子页，成功时关闭本次创建的后台标签页。
 
 ## 开启自动开发
 

@@ -68,8 +68,12 @@ export function validRequest(req) {
     || !Number.isInteger(req.timeoutMs) || req.timeoutMs <= 0 || req.timeoutMs > 60000) return false;
   const p = req.params;
   switch (req.action) {
-    case 'read': return fields(p) || (fields(p, 'limit') && Number.isInteger(p.limit) && p.limit >= 2 && p.limit <= 120000)
-      || (fields(p, 'cursor') && cursor(p.cursor));
+    case 'read': {
+      if (fields(p, 'cursor')) return cursor(p.cursor);
+      const options = p?.frames === true ? ['frames'] : [];
+      return fields(p, ...options) || (fields(p, ...options, 'limit')
+        && Number.isInteger(p.limit) && p.limit >= 2 && p.limit <= 120000);
+    }
     case 'status': case 'tabs': case 'diff':
     case 'back': case 'reload': case 'close': return fields(p);
     case 'scroll': return fields(p, 'direction') && ['up', 'down'].includes(p.direction);

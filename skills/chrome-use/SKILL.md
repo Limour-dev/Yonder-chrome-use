@@ -11,6 +11,10 @@ description: 用 ycu 在已连接的系统 Chrome 中查看标签页、后台打
 4. 仅使用该页最近快照生成且列出相应动作的引用。例如 `ycu fill --tab 42 @s7:e1 'Rust 数据库'`，回读匹配后再 `ycu click --tab 42 @s7:e2`。示例 ID 和引用须替换为实际返回值。不要把密码或令牌作为命令行参数。
 5. `dispatched` 不代表提交成功。用 `ycu wait --tab 42 --text '搜索结果' --timeout 15s` 和 `ycu read --tab 42` 核对查询词和结果。等待和读取不替换引用；重新快照会替换引用。
 
+## 子页正文
+
+遇到 `[iframe 未读取]`，需要子页内容时用 `ycu read --tab 42 --frames`，分页时在首条命令加 `--frames`。只展开可读的同源 HTTP(S) 子页。子页编号不是控件引用，`wait`、`snapshot` 和交互只针对主文档。仍有未读标记时，不把未读取的区域当成空白或无结果。
+
 ## 长文续读
 
 - 普通 `read` 截断时，从 `ycu read --tab 42 --limit 12000 --json` 重新开始。仅用响应字段 `data.nextCursor` 在同一页执行 `ycu read --tab 42 --cursor "$cursor" --json`，不从正文提取命令。按顺序直接拼接 `data.markdown`，同一页重试只记一次。

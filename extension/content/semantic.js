@@ -14,17 +14,35 @@
       || style.contentVisibility === 'hidden';
   }
 
-  function visible(el) {
-    if (!el.isConnected || el.ownerDocument !== document || !el.getClientRects().length) return false;
+  function visible(el, doc = document) {
+    if (!el.isConnected || el.ownerDocument !== doc || !el.getClientRects().length) return false;
     for (let parent = el; parent; parent = parent.parentElement) if (hidden(parent)) return false;
     return true;
+  }
+
+  function readingRoot(doc) {
+    return [...doc.querySelectorAll('main,[role=main]')].find(el => visible(el, doc)) ?? doc.body;
+  }
+
+  // Check the live document, not src: redirects and sandboxing can change
+  // what is accessible. Never follow a URL or inject into a child frame.
+  function frameRoot(frame) {
+    try {
+      if (!frame.clientWidth || !frame.clientHeight) return;
+      const doc = frame.contentDocument;
+      const url = doc?.location;
+      if (!url || !['http:', 'https:'].includes(url.protocol) || url.origin !== location.origin
+        || (url.hostname.replace(/\.$/, '') === 'chrome.google.com' && /^\/webstore(?:\/|$)/.test(url.pathname))
+        || doc.readyState === 'loading' || !doc.body || hidden(doc.documentElement)) return;
+      return readingRoot(doc);
+    } catch { /* An inaccessible child does not invalidate its parent. */ }
   }
 
   // Never use a form value, including the initial text child of a textarea,
   // as ancestor text, a label, or a wait match.
   function text(node) {
     if (node.nodeType === Node.TEXT_NODE) return node.data;
-    if (node.nodeType !== Node.ELEMENT_NODE || hidden(node) || node.matches(fields)) return '';
+    if (node.nodeType !== Node.ELEMENT_NODE || hidden(node) || node.matches(fields) || node.localName === 'iframe') return '';
     if (node.localName === 'br') return '\n';
     const content = Array.from(node.childNodes, text).join('');
     return getComputedStyle(node).display.startsWith('inline') ? content : `\n${content}\n`;
@@ -43,7 +61,7 @@
 
   function name(el) {
     const ids = normalize(el.getAttribute('aria-labelledby')).split(' ');
-    const labelled = ids.map(id => id && document.getElementById(id)).filter(Boolean);
+    const labelled = ids.map(id => id && el.ownerDocument.getElementById(id)).filter(Boolean);
     return normalize(labelled.map(text).join(' ')) || normalize(el.getAttribute('aria-label'))
       || normalize(Array.from(el.labels ?? [], text).join(' ')) || normalize(text(el))
       || normalize(el.getAttribute('alt')) || normalize(el.getAttribute('placeholder'))
@@ -138,10 +156,11 @@
     return value.slice(start, end);
   }
 
-  function extract(root, { register, interactive, paged } = {}) {
+  function extract(root, { register, interactive, paged, frames } = {}) {
     const lines = [];
     let remaining = paged ? 4_000_000 : maxChars - 1;
     let truncated = false;
+    let frameCount = 0;
     let pending = '';
     let prefix = '';
     function emit(line) {
@@ -160,13 +179,24 @@
       if (value && !interactive) emit(prefix + escape(value));
       pending = prefix = '';
     }
-    function visit(node) {
+    function visit(node, depth = 0) {
       if (truncated) return;
       if (node.nodeType === Node.TEXT_NODE) {
         pending += node.data;
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || hidden(node)) return;
+      if (frames && node.localName === 'iframe') {
+        flush();
+        const child = !truncated && depth < 3 && frameCount < 32 && frameRoot(node);
+        if (!child) return emit('[iframe 未读取]');
+        const id = ++frameCount;
+        emit(`[iframe ${id}]`);
+        visit(child, depth + 1);
+        flush();
+        emit(`[/iframe ${id}]`);
+        return;
+      }
       const info = describe(node);
       if (info) {
         if (!node.getClientRects().length) return;
@@ -193,7 +223,7 @@
       if (node.matches('li')) prefix = '- ';
       if (node.matches('td,th')) prefix = '| ';
       for (const child of node.childNodes) {
-        visit(child);
+        visit(child, depth);
         if (truncated) break;
       }
       if (block) flush();
@@ -203,5 +233,5 @@
     return { markdown: lines.join('\n'), truncated };
   }
 
-  globalThis.ycuSemantic = { normalize, visible, text, describe, extract, readChunk, diff };
+  globalThis.ycuSemantic = { normalize, visible, text, describe, extract, readingRoot, readChunk, diff };
 })();

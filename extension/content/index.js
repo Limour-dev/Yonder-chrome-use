@@ -1,6 +1,6 @@
 (() => {
   if (typeof globalThis.ycu === 'function') return;
-  const { normalize, visible, text, describe, extract, readChunk, diff } = globalThis.ycuSemantic;
+  const { normalize, visible, text, describe, extract, readingRoot, readChunk, diff } = globalThis.ycuSemantic;
   let refs = new Map();
   let baseline;
   // A restored history entry can have the very same Element objects.
@@ -68,7 +68,7 @@
   // pushState/replaceState can change the history entry without popstate.
   globalThis.navigation?.addEventListener('currententrychange', clearReading);
 
-  function read({ limit, cursor }, deadline) {
+  function read({ limit, cursor, frames }, deadline) {
     let state;
     if (cursor) {
       if (reading && (reading.url !== location.href || Date.now() >= reading.expires)) clearReading();
@@ -76,8 +76,7 @@
       if (reading?.next !== cursor) return { error: 'STALE_CURSOR' };
       state = reading;
     } else {
-      const main = [...document.querySelectorAll('main,[role=main]')].find(visible);
-      const result = extract(main ?? document.body, { paged: !!limit });
+      const result = extract(readingRoot(document), { paged: !!limit, frames });
       if (!limit) return { data: result };
       if (Date.now() >= deadline) return { error: 'TIMEOUT' };
       state = { ...result, url: location.href, limit, offset: 0 };

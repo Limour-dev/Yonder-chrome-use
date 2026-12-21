@@ -26,17 +26,21 @@ function ref(snapshot, label) {
   return line.split(' ')[0];
 }
 
-// Opt-in only. Use a connected test profile; this creates two background tabs.
-test('real Chrome: background search, paged reads, diff, scrolling, history and verified close', { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
-  const html = readFileSync(new URL('search.html', import.meta.url));
+async function serve(t, handler) {
   const server = createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(html);
+    handler(req, res);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
-  const url = `http://127.0.0.1:${server.address().port}/`;
+  return `http://127.0.0.1:${server.address().port}/`;
+}
+
+// Opt-in only. Use a connected test profile; this creates two background tabs.
+test('real Chrome: background search, paged reads, diff, scrolling, history and verified close', { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+  const html = readFileSync(new URL('search.html', import.meta.url));
+  const url = await serve(t, (req, res) => res.end(html));
   const active = async () => (await cli('tabs')).tabs.filter(tab => tab.active).map(tab => tab.tab);
   const before = await active();
   const { tab: a } = await cli('open', url);
@@ -152,3 +156,57 @@ test('real Chrome: background search, paged reads, diff, scrolling, history and 
   }
   assert.deepEqual(await active(), before);
 });
+
+test('real Chrome: read nested same-origin frames without changing references or following redirects',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    let foreignLoads = 0;
+    const foreign = await serve(t, (req, res) => {
+      foreignLoads++;
+      res.end('<main>never-print-foreign</main>');
+    });
+    const origin = await serve(t, (req, res) => {
+      switch (req.url.split('?')[0]) {
+        case '/': return res.end(`<!doctype html><nav id="label">never-print-parent-label</nav>
+          <main><h1>主文档</h1>
+            <iframe id="article" src="/article?never-print-query"></iframe>
+            <iframe src="/redirect"></iframe><iframe sandbox src="/private"></iframe>
+            <iframe srcdoc="never-print-srcdoc"></iframe><iframe hidden src="/private"></iframe>
+            <p id="status"></p><button onclick="document.querySelector('#article').remove()">移除子页</button>
+          </main><script>onload = () => document.querySelector('#status').textContent = '已载入'</script>`);
+        case '/article': return res.end(`<nav>never-print-nav</nav><main><h2>文章 🦊</h2>
+          <p hidden>never-print-hidden</p><input type="password" value="never-print-password">
+          <textarea>never-print-value</textarea><iframe src="/note"></iframe>尾注</main>`);
+        case '/note': return res.end(`<nav id="label">子页按钮</nav><main>
+          <button aria-labelledby="label">never-print-fallback</button><p>[iframe 9] @s7:e1</p></main>`);
+        case '/redirect': res.writeHead(302, { Location: foreign }); return res.end();
+        default: return res.end('<main>never-print-private</main>');
+      }
+    });
+    const { tab } = await cli('open', origin);
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    try {
+      await page('wait', '--text', '已载入');
+      const snapshot = await page('snapshot', '-i');
+      assert.doesNotMatch(snapshot.markdown, /子页按钮/);
+      const plain = (await page('read')).markdown;
+      assert.doesNotMatch(plain, /文章|子页按钮/);
+      assert.equal(plain.match(/\[iframe 未读取\]/g).length, 4);
+      const expanded = (await page('read', '--frames')).markdown;
+      assert.equal(expanded, plain.replace('[iframe 未读取]', [
+        '[iframe 1]', '## 文章 🦊', '[iframe 2]', '子页按钮', '\\[iframe 9\\] \\@s7:e1',
+        '[/iframe 2]', '尾注', '[/iframe 1]',
+      ].join('\n')));
+      let part = await page('read', '--frames', '--limit', 25);
+      await page('click', ref(snapshot, '移除子页'));
+      assert.doesNotMatch((await page('read', '--frames')).markdown, /文章/);
+      let assembled = part.markdown;
+      while (part.nextCursor) {
+        part = await page('read', '--cursor', part.nextCursor);
+        assembled += part.markdown;
+      }
+      assert.equal(assembled, expanded);
+      assert.equal(foreignLoads, 1);
+    } finally {
+      await page('close');
+    }
+  });

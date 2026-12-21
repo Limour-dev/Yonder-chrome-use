@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
-// Exercise the isolated-world scripts with a single, mutable text node.
+// Exercise the isolated-world scripts with a mutable document and clock.
 function documentWith(data) {
   const events = {};
   let now = 0;
   const body = { nodeType: 3, data };
-  const location = { href: 'https://example.org/' };
+  const location = new URL('https://example.org/');
   const context = {
-    location, crypto, Node: { TEXT_NODE: 3 }, Date: { now: () => now },
+    location, crypto, Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 }, Date: { now: () => now },
     document: { body, querySelectorAll: () => [] },
+    getComputedStyle: () => ({ visibility: 'visible', display: 'block' }),
     addEventListener(name, handler) { events[name] = handler; },
     navigation: { addEventListener(name, handler) { events[name] = handler; } },
     setTimeout() {}, clearTimeout() {},
@@ -21,7 +22,7 @@ function documentWith(data) {
     runInNewContext(readFileSync(path, 'utf8'), context);
   }
   const read = (params = {}) => context.ycu('read', params, location.href, now + 1000);
-  return { body, location, events, read, expire() { now += 300_000; } };
+  return { document: context.document, body, location, events, read, expire() { now += 300_000; } };
 }
 
 test('continuations use frozen text, retry the last response and reject superseded positions', () => {
@@ -72,4 +73,56 @@ test('a single oversized block yields a bounded, explicitly incomplete Unicode p
     page = read({ cursor: page.nextCursor }).data;
   }
   assert.equal(length, 3_999_999);
+});
+
+// Minimal document tree for the frame traversal and shared output budgets.
+function framed(...children) {
+  const element = (localName, childNodes = []) => ({
+    localName, childNodes, nodeType: 1, getAttribute: () => null,
+    matches: selector => selector.split(',').includes(localName),
+  });
+  return {
+    ...element('iframe'), clientWidth: 300, clientHeight: 150,
+    contentDocument: {
+      location: new URL('https://example.org/article'), readyState: 'complete', querySelectorAll: () => [],
+      documentElement: element('html'), body: element('body', children.map(child =>
+        typeof child === 'string' ? { nodeType: 3, data: child } : child)),
+    },
+  };
+}
+
+test('frame traversal is opt-in and skips unavailable, unready and foreign documents', () => {
+  const { document, read } = documentWith('');
+  const denied = framed();
+  let probes = 0;
+  Object.defineProperty(denied, 'contentDocument', { get() { probes++; throw new Error('unavailable'); } });
+  const foreign = framed('foreign');
+  foreign.contentDocument.location.port = '8443';
+  const loading = framed('loading');
+  loading.contentDocument.readyState = 'loading';
+  const empty = framed('zero size');
+  empty.clientWidth = 0;
+  document.body = framed('前', denied, foreign, loading, empty, framed('子页'), '后').contentDocument.body;
+  const skipped = '[iframe 未读取]\n';
+  assert.equal(read().data.markdown, `前\n${skipped.repeat(5)}后`);
+  assert.equal(probes, 0);
+  assert.equal(read({ frames: true }).data.markdown, `前\n${skipped.repeat(4)}[iframe 1]\n子页\n[/iframe 1]\n后`);
+  assert.equal(probes, 1);
+});
+
+test('all frames share the depth, count and text budgets of one read', () => {
+  const { document, read } = documentWith('');
+  const deep = framed(framed(framed(framed('too deep'))));
+  document.body = framed(deep, ...Array.from({ length: 30 }, (_, i) => framed(String(i)))).contentDocument.body;
+  const bounded = read({ frames: true }).data;
+  assert.equal(bounded.truncated, false);
+  assert.match(bounded.markdown, /\[iframe 3\]\n\[iframe 未读取\]\n\[\/iframe 3\]/);
+  assert.match(bounded.markdown, /\[iframe 32\]\n28\n\[\/iframe 32\]\n\[iframe 未读取\]$/);
+  document.body = framed('a'.repeat(70_000), framed('b'.repeat(70_000)), 'end').contentDocument.body;
+  const result = read({ frames: true }).data;
+  assert.equal(result.truncated, true);
+  assert.ok(result.markdown.endsWith('[iframe 1]'));
+  const first = read({ frames: true, limit: 120000 }).data;
+  assert.ok(first.nextCursor);
+  assert.ok(read({ cursor: first.nextCursor }).data.markdown.endsWith('[/iframe 1]\nend'));
 });

@@ -188,6 +188,7 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
     ['wait', '--tab', '2', '--ready', '--timeout', '61s'], ['read', '--tab', '2', '--tab', '3'],
     ['close'], ['reload', '--tab', '2', '-i'], ['back', '--tab', '2', '3'],
     ['read', '--tab', '2', '--limit', '1e3'], ['read', '--tab', '2', '--cursor', 'secret'],
+    ['read', '--tab', '2', '--frames', '--cursor', 'c' + 'a'.repeat(32)], ['snapshot', '--tab', '2', '--frames'],
     ['read', '--tab', '2', '--limit', '5', '--cursor', 'c' + 'e'.repeat(32)], ['snapshot', '--tab', '2', '--limit', '10'],
     ['scroll', '--tab', '2'], ['scroll', '--tab', '2', 'left'], ['diff', '--tab', '2', '-i'],
     ['click', '--tab', '2', 'button'], ['fill', '--tab', '2', 'secret'], ['open', 'file:///secret']]) {
@@ -254,6 +255,8 @@ test('CLI and Host preserve legacy read and expose only validated continuation t
   const cursor = 'c' + 'a'.repeat(32);
   for (const [args, params, fields, output] of [
     [[], {}, {}, /已截断.*--limit/],
+    [['--frames'], { frames: true }, {}, /已截断.*--tab 7 --frames --limit/],
+    [['--frames', '--limit', '20'], { frames: true, limit: 20 }, { nextCursor: cursor }, /--tab 7 --cursor/],
     [['--limit', '20'], { limit: 20 }, { nextCursor: cursor }, new RegExp(`续读：ycu read --tab 7 --cursor ${cursor}`)],
     [['--cursor', cursor], { cursor }, { nextCursor: null }, /总上限/],
     [['--cursor', cursor], { cursor }, { nextCursor: null, truncated: false }, /^正文\n$/],

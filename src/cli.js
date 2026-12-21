@@ -39,7 +39,7 @@ function send(request) {
   });
 }
 
-function text(data) {
+function text(data, params) {
   if (data.tabs) {
     if (!data.tabs.length) return '没有可用的 HTTP(S) 标签页。';
     return data.tabs.map(({ tab, active, title, url }) =>
@@ -49,8 +49,11 @@ function text(data) {
     const header = data.reset === undefined ? '' : `[${data.reset ? '完整快照' : '差异'} ${data.snapshotId}]\n`;
     const body = data.reset === false && !data.markdown ? '没有语义变化。' : data.markdown;
     if (data.nextCursor) return `${body}\n[续读：ycu read --tab ${data.tab} --cursor ${data.nextCursor}]`;
-    if (data.truncated && !data.snapshotId) return body + (data.nextCursor === null
-      ? '\n[已达分页正文总上限，后文未读取]' : `\n[已截断，可分页：ycu read --tab ${data.tab} --limit 12000]`);
+    if (data.truncated && !data.snapshotId) {
+      if (data.nextCursor === null) return `${body}\n[已达分页正文总上限，后文未读取]`;
+      const frames = params.frames ? ' --frames' : '';
+      return `${body}\n[已截断，可分页：ycu read --tab ${data.tab}${frames} --limit 12000]`;
+    }
     return header + body + (data.truncated ? '\n[已截断]' : '');
   }
   if (data.before !== undefined) return `滚动位置 ${data.before} → ${data.after} px${data.atBoundary ? ' · 已到边界' : ''}`;
@@ -66,7 +69,7 @@ function text(data) {
 function parse(args, id) {
   const { values, positionals, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
     tab: { type: 'string' }, interactive: { type: 'boolean', short: 'i' },
-    limit: { type: 'string' }, cursor: { type: 'string' },
+    frames: { type: 'boolean' }, limit: { type: 'string' }, cursor: { type: 'string' },
     ready: { type: 'boolean' }, text: { type: 'string' }, timeout: { type: 'string' },
   } });
   if (tokens.filter(t => t.kind === 'option').length !== Object.keys(values).length) return;
@@ -108,6 +111,6 @@ const response = !request ? failure(id, 'INVALID_REQUEST')
   : await send(request);
 
 if (json) console.log(JSON.stringify(response));
-else if (response.ok) console.log(text(response.data));
+else if (response.ok) console.log(text(response.data, request.params));
 else console.error(`${response.error.code}: ${response.error.message}`);
 process.exitCode = response.ok ? 0 : request ? 1 : 2;
