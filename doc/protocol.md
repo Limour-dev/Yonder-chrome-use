@@ -1,0 +1,67 @@
+# CLI 与通信协议 v1
+
+[返回索引](README.md) · [页面语义](semantic-dom.md)
+
+约定：命令名 `ycu`。默认输出适合 Agent 阅读的文本；`--json` 时 stdout 只有一个 JSON 对象，诊断走 stderr。所有针对已有页面的命令必须显式指定 `--tab ID`，没有隐式「最近使用页」。
+
+## 命令面
+
+| 阶段 | 命令 | 成功结果 |
+| --- | --- | --- |
+| P0 | `status` | 扩展往返握手，协议版本和扩展版本；不只检查 Socket 文件 |
+| P0 | `tabs` | 可操作的 HTTP(S) 标签页 ID、标题、脱敏 URL、是否前台 |
+| P1 | `open URL` | 新后台页的 `tab`，不表示页面已加载 |
+| P1 | `snapshot --tab ID [-i]` | Markdown、快照 ID；`-i` 仅交互元素 |
+| P1 | `read --tab ID` | 可读正文，不改变已有引用 |
+| P1 | `wait --tab ID (--ready 或 --text TEXT) [--timeout 15s]` | 实际满足的条件与耗时 |
+| P1 | `fill --tab ID REF TEXT` | 允许的普通输入框已回读匹配，响应不回显值 |
+| P1 | `click --tab ID REF` | `dispatched` 表示已派发；业务结果另查 |
+| P2 | `diff --tab ID` | 相对最近快照的语义变化及新快照 ID |
+| P2 | `scroll --tab ID up` 或 `scroll --tab ID down` | 前后滚动位置或已到边界 |
+| P2 | `back`、`reload`、`close`（均需 `--tab ID`） | 导航请求状态或经核实已关闭 |
+
+`wait --ready` 只检查主文档加载状态和可读内容，不保证某个业务结果就绪。`--text` 等待规范化可见文本出现。超时必须有界；默认 15 秒，首版最大 60 秒。等待不得触发重复导航、点击或表单提交。不要基于单个关键词断言站点拒绝访问。
+
+## 请求和响应
+
+一次 CLI 调用使用一条短连接，发送一个请求并读取一个终态响应。请求 ID 全局唯一，响应原样返回 `v` 和 `id`。`tab` 仅 `status`、`tabs`、`open` 可省略。参数和返回数据按命令校验，拒绝未知命令、版本和无效类型。
+
+```json
+{"v":1,"id":"r1","action":"snapshot","tab":42,"params":{"interactive":true},"timeoutMs":15000}
+```
+
+```json
+{"v":1,"id":"r1","ok":true,"data":{"tab":42,"snapshotId":"s7","markdown":"@s7:e1 textbox \"关键词\"","truncated":false}}
+```
+
+```json
+{"v":1,"id":"r2","action":"click","tab":42,"params":{"ref":"@s7:e2"},"timeoutMs":15000}
+```
+
+```json
+{"v":1,"id":"r2","ok":false,"error":{"code":"STALE_REF","message":"页面或元素已变化，请重新获取快照。","tab":42}}
+```
+
+示例 ID 为缩写。CLI 在连接失败时也产生相同格式的错误。退出码：`0` 命令成功，`2` 参数错误，`1` 其他错误。调用方按 `error.code` 分支，不解析中文描述。
+
+## 两段传输
+
+1. CLI ↔ Host：`~/.ycu/chrome.sock`，UTF-8 NDJSON，每条消息以换行结束。正文中的换行交给 JSON 编码。按字节缓冲，不能认为一次 `data` 事件等于一条消息。
+2. Host ↔ 扩展：Chrome Native Messaging，4 字节本机字节序无符号长度 + UTF-8 JSON。长度按字节计算。Host 的 stdout 只写协议帧。
+3. Host 到 Chrome 有 1 MiB 消息限制。v1 双向统一限制为 900 KiB 的编码后 JSON 载荷。文本按语义块截断并标记 `truncated`，不裁切已编码的 JSON；仍超限则 `TOO_LARGE`。不在第一版加入二进制分片。
+
+## 并发、断线和恢复
+
+Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同标签页互不等待；同一标签页串行，超时预算包含排队时间。连接断开不代表页面操作已取消。Host 不重放请求。
+
+| 错误码 | 调用方下一步 |
+| --- | --- |
+| `NOT_CONNECTED` | 检查 Chrome、扩展、Host 注册与 Socket，不启动新浏览器 |
+| `INVALID_REQUEST` / `TOO_LARGE` | 修正参数或缩小读取范围 |
+| `TAB_GONE` / `RESTRICTED_PAGE` | 核实页面列表，不自动换成前台标签 |
+| `STALE_REF` | 重新快照，核实目标后使用新引用 |
+| `UNSUPPORTED_ACTION` | 返回元素支持的操作；不猜测相近动作 |
+| `TIMEOUT` | 指定条件未按时满足；可先处理无依赖的其他工作 |
+| `OUTCOME_UNKNOWN` | 写操作可能已到页面但响应丢失；先读取实际状态，禁止自动重放 |
+
+`HUMAN_REQUIRED` 是 Agent 在尽力处理验证仍无法继续、确需用户介入后给子任务记录的状态，不是所有 `TIMEOUT` 的别名。CLI 只报告观察到的事实，不根据页面品牌决定整个任务的成败。
