@@ -13,31 +13,32 @@
 npx -y skills add Limour-dev/Yonder-chrome-use --agent codex -y
 ```
 
-这条命令从 [Limour-dev/Yonder-chrome-use](https://github.com/Limour-dev/Yonder-chrome-use) 安装 `chrome-use`。Skill 已包含 Chrome 扩展、CLI 和 Native Host，无需再克隆仓库、安装依赖或配置 PATH。
+这条命令从 [Limour-dev/Yonder-chrome-use](https://github.com/Limour-dev/Yonder-chrome-use) 安装 `chrome-use`。Skill 已包含 Chrome 扩展、CLI 和 Native Host，无需再克隆仓库或安装依赖。
 
-在同一终端设置安装目录，供下文命令使用：
+在同一终端设置安装目录，并为当前用户创建一次 `ycu` 命令：
 
 ```bash
 SKILL_DIR="$PWD/.agents/skills/chrome-use"
+mkdir -p "$HOME/.local/bin"
+ln -s "$SKILL_DIR/ycu" "$HOME/.local/bin/ycu"
 ```
 
-若安装器输出的路径不同，以实际路径为准。Chrome 会长期使用该目录，请保留它。
+若安装器输出的路径不同，以实际路径为准。Chrome 会长期使用该目录，请保留它。若 `~/.local/bin` 不在 PATH 中，可将它加入 PATH，或直接用 `"$SKILL_DIR/ycu"`。
 
 ### 首次连接
 
 1. 执行 `realpath "$SKILL_DIR/assets/extension"`。在 `chrome://extensions` 开启开发者模式，选择「加载已解压的扩展程序」，加载输出的目录。复制扩展 ID，确认站点访问权限为「在所有网站上」。
 2. 运行 `node "$SKILL_DIR/scripts/register.js" 扩展ID`，将「扩展ID」替换为上一步复制的 32 个字母。脚本只为当前用户注册 Native Host，不启动 Chrome。
-3. 在 `chrome://extensions` 重新加载扩展。以下 `ycu` 是当前 Shell 的简写，也可以直接用 `node "$SKILL_DIR/scripts/cli.js"`：
+3. 在 `chrome://extensions` 重新加载扩展，检查连接：
 
 ```bash
-ycu() { node "$SKILL_DIR/scripts/cli.js" "$@"; }
 ycu status
 ycu tabs
 ```
 
 CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JSON 响应。`status` 显示连接和全站授权状态。`tabs` 中 `*` 表示所在窗口的活动页。`NOT_CONNECTED` 表示未连接，`PERMISSION_DENIED` 表示缺少全站授权。CLI 不会启动浏览器或切换标签页。
 
-启动器 `~/.ycu/chrome-host` 固定 Node 和 Skill 的绝对路径。路径或扩展 ID 变化后重新注册并重载扩展。卸载时先移除扩展，再删除注册脚本打印的清单文件、启动器和 Skill。参见[权限与信任边界](doc/architecture.md)。
+启动器 `~/.ycu/chrome-host` 固定 Node 和 Skill 的绝对路径。路径或扩展 ID 变化后重新注册并重载扩展。卸载时先移除扩展，再删除注册脚本打印的清单文件、启动器、`~/.local/bin/ycu` 软链接和 Skill。参见[权限与信任边界](doc/architecture.md)。
 
 ## 后台搜索
 

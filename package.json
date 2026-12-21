@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=22" },
-  "bin": { "ycu": "skills/chrome-use/scripts/cli.js" },
+  "bin": { "ycu": "skills/chrome-use/ycu" },
   "scripts": { "test": "node --test" }
 }

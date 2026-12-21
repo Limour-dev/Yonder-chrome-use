@@ -9,10 +9,10 @@ license: 见 LICENSE
 
 ## 使用随附的 CLI
 
-以本文件所在目录为 Skill 根目录，不是当前工作目录。下文 `ycu` 均指 `node "${SKILL_DIR}/scripts/cli.js"`，将 `SKILL_DIR` 设为该根目录的绝对路径。无需克隆仓库、安装依赖或配置全局命令。先执行：
+直接调用 `ycu`。若命令不在 PATH 中，用本文件所在目录下的 `./ycu`（从其他目录调用时用绝对路径）。先执行：
 
 ```bash
-node "${SKILL_DIR}/scripts/cli.js" status
+ycu status
 ```
 
 默认使用简洁的 Markdown 输出。仅在用户明确要求 JSON 时加 `--json`。
@@ -20,7 +20,7 @@ node "${SKILL_DIR}/scripts/cli.js" status
 已连接时直接操作。若返回 `NOT_CONNECTED`，先请用户确认 Chrome 和扩展已运行；仅在用户要求配置时按以下步骤连接：
 
 1. 提供 `assets/extension/` 的绝对路径，请用户在 `chrome://extensions` 开启开发者模式，选择「加载已解压的扩展程序」并选中该目录。由用户确认站点访问权限并提供扩展 ID。
-2. 经用户同意后，用实际 ID（32 个 a–p 字母）执行 `node "${SKILL_DIR}/scripts/register.js" "$EXTENSION_ID"`，为当前用户注册 Native Host。
+2. 经用户同意后，在本文件所在目录用实际 ID（32 个 a–p 字母）执行 `node scripts/register.js "$EXTENSION_ID"`，为当前用户注册 Native Host。
 3. 请用户重新加载扩展，再执行 `ycu status`。Skill 或 Node 路径、扩展 ID 改变时需重新注册。
 
 ## 操作流程

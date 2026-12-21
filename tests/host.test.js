@@ -28,6 +28,8 @@ function sandbox(t) {
   const skill = join(home, 'test project', '.agents', 'skills', 'chrome-use');
   writeFileSync(join(home, 'package.json'), '{"type":"commonjs"}');
   cpSync('skills/chrome-use', skill, { recursive: true, verbatimSymlinks: true });
+  symlinkSync(process.execPath, join(home, 'node'));
+  symlinkSync(join(skill, 'ycu'), join(home, 'ycu'));
   const scripts = join(skill, 'scripts');
   function start(exe = process.execPath, args = [join(scripts, 'host.js')]) {
     const child = spawn(exe, args, { env, cwd: home });
@@ -44,7 +46,7 @@ function sandbox(t) {
     return spawnSync(process.execPath, [join(scripts, 'register.js'), id], { env, cwd: home, timeout: 3000 });
   }
   async function cli(...args) {
-    const child = spawn(process.execPath, [join(scripts, 'cli.js'), ...args], { env, cwd: home, timeout: 4000 });
+    const child = spawn('ycu', args, { env: { ...env, PATH: home }, cwd: home, timeout: 4000 });
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     let out = '';
