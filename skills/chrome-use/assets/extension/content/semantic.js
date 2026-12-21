@@ -137,15 +137,17 @@
       flags.push(el.value ? 'nonempty' : 'empty');
       if (!disabled && !readonly) actions.push('fill');
     }
+    let choices;
     if (withChoices && el.matches('select') && !el.multiple && !disabled && !readonly) {
-      const choices = choicesFor(el, flags);
+      choices = choicesFor(el, flags);
       if (choices.size) actions.push('select');
-      return { kind, name: name(el), flags, actions, choices };
     }
-    if (!disabled && ['link', 'button', 'checkbox', 'radio', 'switch', 'tab'].includes(kind)
-      && typeof el.click === 'function' && !el.matches('input[type=file],input[type=password]')
-      && safeDestination(el)) actions.push('click');
-    return { kind, name: name(el), flags, actions };
+    if (!disabled && !el.matches('input[type=file],input[type=password]') && safeDestination(el)) {
+      if (['link', 'button', 'checkbox', 'radio', 'switch', 'tab'].includes(kind)
+        && typeof el.click === 'function' && !choices) actions.push('click');
+      actions.push('press', 'hover');
+    }
+    return { kind, name: name(el), flags, actions, choices };
   }
 
   const maxChars = 120000;

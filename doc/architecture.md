@@ -47,7 +47,7 @@
 
 - 扩展安装、浏览器启动和 Worker 唤醒时走同一个幂等连接入口。扩展调用 `connectNative`，Chrome 启动 Host；不能由 CLI 直接启动一个脱离 Chrome 的 Host。
 - Port 断开后清理挂起请求，采用有上限的退避重连。Worker 可被回收；不依赖其内存永久存在。Host 在 stdin 结束时退出。出现第二个 Profile 时拒绝抢占已有 Socket。
-- 每次访问 DOM 用 `executeScript` 探测主文档，按返回的 `documentId` 在隔离世界按需加载普通脚本并派发固定动作。每次派发由 Chrome 再检查权限。`fill`、`select`、`check`、`uncheck` 和 `click` 要求该文档已持有对应引用；不在新文档恢复或重试。
+- 每次访问 DOM 用 `executeScript` 探测主文档，按返回的 `documentId` 在隔离世界按需加载普通脚本并派发固定动作。每次派发由 Chrome 再检查权限。`fill`、`select`、`check`、`uncheck`、`click`、`press`、`hover` 和 `scroll --ref` 要求该文档已持有对应引用；不在新文档恢复或重试。
 - `screenshot` 在取帧前后检查标签页、窗口、活动状态、完整 URL 和主文档 `documentId`，发现变化即丢弃结果，不激活目标。校验与取帧不是原子操作。
   - 窗口活动页只调用 `captureVisibleTab(windowId)`，同时监听窗口切页和目标移出事件，连切走又切回也丢弃。失败不回退到调试器。
   - 非活动页仅在显式授权后按 `tabId` 临时附加调试器，只调用 `Page.captureScreenshot`。附加成功后在 `finally` 中断开，超时也清理；旧会话清理前不允许在同一页再次附加。

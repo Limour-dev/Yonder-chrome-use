@@ -1,10 +1,10 @@
 // Shared by the MV3 worker, Native Host and CLI. Keep this module browser-safe.
 export const VERSION = 1;
 export const MAX_BYTES = 900 * 1024;
-const writes = ['open', 'run', 'fill', 'select', 'check', 'uncheck', 'click', 'scroll', 'back', 'reload', 'close'];
+const writes = ['open', 'run', 'fill', 'select', 'check', 'uncheck', 'click', 'press', 'hover', 'scroll', 'back', 'reload', 'close'];
 
 const messages = {
-  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|batch|snapshot|find|screenshot|read|wait|run|fill|select|check|uncheck|click|diff|scroll|back|reload|close [参数] [--json]',
+  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|batch|snapshot|find|screenshot|read|wait|run|fill|select|check|uncheck|click|press|hover|diff|scroll|back|reload|close [参数] [--json]',
   INVALID_RESPONSE: '浏览器返回了无效响应。',
   NOT_CONNECTED: '未连接到扩展，请检查 Chrome、扩展和 Native Host 注册。',
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',
@@ -110,7 +110,8 @@ export function validRequest(req) {
     }
     case 'status': case 'tabs': case 'diff':
     case 'back': case 'reload': case 'close': return fields(p);
-    case 'scroll': return fields(p, 'direction') && ['up', 'down'].includes(p.direction);
+    case 'scroll': return (fields(p, 'direction') && ['up', 'down'].includes(p.direction))
+      || (fields(p, 'ref') && ref(p.ref));
     case 'open': return fields(p, 'url') && validUrl(p.url);
     case 'run': return fields(p, 'code') && typeof p.code === 'string' && !!p.code.trim();
     case 'screenshot': return fields(p, 'format') && ['png', 'jpeg'].includes(p.format);
@@ -126,6 +127,9 @@ export function validRequest(req) {
     case 'fill': return fields(p, 'ref', 'text') && ref(p.ref) && typeof p.text === 'string';
     case 'select': return fields(p, 'ref', 'option') && ref(p.ref)
       && typeof p.option === 'string' && /^o[1-9]\d{0,2}$/.test(p.option);
+    case 'press': return fields(p, 'ref', 'key') && ref(p.ref)
+      && ['Enter', 'Escape', 'ArrowUp', 'ArrowDown'].includes(p.key);
+    case 'hover':
     case 'check': case 'uncheck':
     case 'click': return fields(p, 'ref') && ref(p.ref);
     default: return false;
@@ -188,8 +192,10 @@ export function validResponse(res, req) {
     case 'screenshot': return fields(data, 'tab', 'image') && validImage(data.image, req.params.format);
     case 'back': case 'reload': return fields(data, 'tab', 'requested') && data.requested === req.action;
     case 'close': return fields(data, 'tab', 'closed') && data.closed === true;
-    case 'scroll': return fields(data, 'tab', 'before', 'after', 'atBoundary')
-      && Number.isFinite(data.before) && Number.isFinite(data.after) && typeof data.atBoundary === 'boolean';
+    case 'scroll': return req.params.ref
+      ? fields(data, 'tab', 'left', 'top') && Number.isFinite(data.left) && Number.isFinite(data.top)
+      : fields(data, 'tab', 'before', 'after', 'atBoundary')
+        && Number.isFinite(data.before) && Number.isFinite(data.after) && typeof data.atBoundary === 'boolean';
     case 'find': case 'diff': case 'snapshot': {
       if (typeof data.markdown !== 'string' || data.markdown.length > 120000 || typeof data.truncated !== 'boolean') return false;
       if (req.action === 'find' && req.params.text) return fields(data, 'tab', 'markdown', 'truncated');
@@ -212,6 +218,7 @@ export function validResponse(res, req) {
       && Number.isInteger(data.elapsedMs) && data.elapsedMs >= (req.params.stableMs ?? 0) && data.elapsedMs <= req.timeoutMs;
     case 'fill': case 'select': return fields(data, 'tab', 'matched') && data.matched === true;
     case 'check': case 'uncheck': return fields(data, 'tab', 'checked') && data.checked === (req.action === 'check');
+    case 'press': case 'hover':
     case 'click': return fields(data, 'tab', 'dispatched') && data.dispatched === true;
     default: return false;
   }

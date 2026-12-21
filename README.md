@@ -44,7 +44,7 @@ CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JS
 
 ## 后台搜索
 
-升级时同步更新整个 Skill，在 `chrome://extensions` 重新加载扩展以重启 Host，执行 `ycu status` 确认扩展版本为 `0.10.0`。旧 Host 或扩展会拒绝带新截止时间字段的请求。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级时同步更新整个 Skill，在 `chrome://extensions` 重新加载扩展以重启 Host，执行 `ycu status` 确认扩展版本为 `0.11.0`。旧 Host 或扩展会拒绝带新截止时间字段的请求。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search --wait --timeout 15s
@@ -60,6 +60,29 @@ ycu read --tab 42
 `wait --ready` 在主文档结束 `loading` 且有正文或可见控件时返回，纯搜索表单也可以就绪。重定向期间只重新探测原标签页。核实搜索结果用 `--text`，不匹配输入值。默认 15 秒的超时预算包括连接、传输、排队和页面探测。
 
 `snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。默认处理 HTTP(S) 主文档的普通 DOM。遇到验证码或页面验证时不要停下等待用户，按[验证码与页面验证](#验证码与页面验证)结合截图与 `run` 绕过。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
+
+## 按键、定位与悬浮
+
+对于监听键盘事件的搜索框，可用 `press` 代替点击搜索按钮。填写后状态从 `empty` 变为 `nonempty`，先重新获取引用：
+
+```bash
+ycu fill --tab 42 @s7:e1 'Rust 数据库'
+ycu find --tab 42 --role textbox --name 关键词 --exact
+ycu press --tab 42 @s8:e1 Enter
+ycu wait --tab 42 --text 搜索结果
+ycu read --tab 42
+```
+
+`press` 仅支持 `Enter`、`Escape`、`ArrowUp`、`ArrowDown`。它不移动焦点，不代替浏览器默认的表单提交。只对快照中列出 `press` 或 `hover` 的控件派发相应事件。
+
+```bash
+ycu find --tab 42 --role button --name 更多 --exact
+ycu scroll --tab 42 --ref @s9:e1
+ycu hover --tab 42 @s9:e1
+ycu wait --tab 42 --name 下载 --exact
+```
+
+`scroll --ref` 尽量少滚动，返回目标左上角相对视口的位置（CSS 像素）。`hover` 只派发合成事件，不移动真实指针，不保证触发 CSS `:hover`。按键和悬浮是否生效都要另行观察。
 
 ## 查找、局部快照和等待
 
@@ -117,8 +140,8 @@ ycu screenshot --tab 42 ./page.png
 先用 `ycu snapshot --tab 42 -i` 查看当前状态和可用动作。例如：
 
 ```text
-@s7:e1 checkbox "仅看有货" unchecked check uncheck click
-@s7:e2 radio "按销量排序" checked check click
+@s7:e1 checkbox "仅看有货" unchecked check uncheck click press hover
+@s7:e2 radio "按销量排序" checked check click press hover
 ```
 
 用 `ycu check --tab 42 @s7:e1` 勾选「仅看有货」，或用 `ycu uncheck --tab 42 @s7:e1` 取消勾选。状态已符合目标时不点击；状态改变后，先取新快照再操作该控件。切换单选项时，对要选中的那一项用 `check`，不用先取消原选项。
@@ -130,7 +153,7 @@ ycu screenshot --tab 42 ./page.png
 先用 `ycu snapshot --tab 42 -i` 查看控件。例如：
 
 ```text
-@s7:e3 combobox "排序" o1:"默认" selected o2:"最新发布" select
+@s7:e3 combobox "排序" o1:"默认" selected o2:"最新发布" select press hover
 ```
 
 用 `ycu select --tab 42 @s7:e3 o2` 选择「最新发布」。控件引用和选项编号必须来自同一份快照的同一行，不按位置猜编号。成功表示选项已回读匹配；用新快照或 `read` 确认页面结果。

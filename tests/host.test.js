@@ -385,6 +385,9 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
     ['screenshot', '--tab', '7', '-i', 'secret.png'], ['screenshot', '--tab', '7', 'secret.png', 'secret.jpg'],
     ['run', '--tab', '7'], ['run', 'secret'], ['run', '--tab', '7', 'secret', '-i'], ['run', '--tab', '7', 'a', 'b'],
     ['scroll', '--tab', '2'], ['scroll', '--tab', '2', 'left'], ['diff', '--tab', '2', '-i'],
+    ['scroll', '--tab', '2', '--ref', '@s7:e1', 'down'], ['scroll', '--tab', '2', '--ref', 'secret'],
+    ['press', '--tab', '2', '@s7:e1', 'Tab'], ['press', '--tab', '2', '@s7:e1'], ['hover', '--tab', '2', 'button'],
+    ['batch', 'hover', '--tabs', '2,3', '@s7:e1'], ['batch', 'press', '--tabs', '2,3', '@s7:e1', 'Enter'],
     ['click', '--tab', '2', 'button'], ['fill', '--tab', '2', 'secret'], ['open', 'file:///secret']]) {
     const result = await cli(...args, '--json');
     assert.equal(result.code, 2);
@@ -588,6 +591,9 @@ test('CLI and Host round-trip diff, scroll and tab commands; lost writes are amb
     ['diff', [], { ...snapshot, reset: true, markdown: '# 内容' }, /完整快照 s7.*# 内容/s],
     ['diff', [], { ...snapshot, reset: false }, /差异 s7.*没有语义变化/s],
     ['scroll', ['down'], { before: 0, after: 99, atBoundary: true }, /0 → 99 px.*边界/, { direction: 'down' }],
+    ['scroll', ['--ref', '@s7:e1'], { left: 5, top: -2 }, /左 5 px，上 -2 px/, { ref: '@s7:e1' }],
+    ['press', ['@s7:e1', 'Enter'], { dispatched: true }, /合成按键 Enter.*核实/, { ref: '@s7:e1', key: 'Enter' }],
+    ['hover', ['@s7:e1'], { dispatched: true }, /合成悬浮事件.*核实/, { ref: '@s7:e1' }],
     ['back', [], { requested: 'back' }, /已请求返回/],
     ['reload', [], { requested: 'reload' }, /已请求刷新/],
     ['close', [], { closed: true }, /标签页 7 已关闭/],
@@ -603,8 +609,9 @@ test('CLI and Host round-trip diff, scroll and tab commands; lost writes are amb
     assert.equal(result.code, 0);
     assert.match(result.out, output);
   }
-  const pending = ['scroll', 'back', 'reload', 'close'].map(action =>
-    cli(action, '--tab', '7', '--json', ...(action === 'scroll' ? ['up'] : [])));
+  const pending = [['scroll', 'up'], ['scroll', '--ref', '@s7:e1'], ['press', '@s7:e1', 'Escape'],
+    ['hover', '@s7:e1'], ['back'], ['reload'], ['close']].map(([action, ...args]) =>
+    cli(action, '--tab', '7', '--json', ...args));
   await waitFor(() => host.frames.length === pending.length);
   host.stdin.end();
   for (const result of await Promise.all(pending)) {

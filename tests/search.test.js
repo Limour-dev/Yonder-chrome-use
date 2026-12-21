@@ -73,6 +73,103 @@ test('real Chrome: open --wait keeps the background tab on timeout; batch isolat
     }
   });
 
+test('real Chrome: press targets the refreshed reference without focusing or submitting the form',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => res.end(`<!doctype html>
+      <form onsubmit="log.textContent+='提交';return false">
+        <input type="search" aria-label="关键词"><input type="password" aria-label="密码" value="never-print-password">
+        <button disabled>禁用</button>
+      </form><p id="log"></p>
+      <script>
+        for (const type of ['keydown', 'keyup']) document.addEventListener(type, e => {
+          if (e.target.type === 'search' && !e.isTrusted && e.key === e.code && e.cancelable
+              && document.activeElement !== e.target) log.textContent += type + ':' + e.key + ' ';
+        });
+      </script>`));
+    const { tab } = await cli('open', origin, '--wait');
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    try {
+      const first = await page('snapshot', '-i');
+      const input = ref(first, '关键词');
+      await assert.rejects(page('press', ref(first, '密码'), 'Enter'), /UNSUPPORTED_ACTION/);
+      await assert.rejects(page('press', ref(first, '禁用'), 'Enter'), /UNSUPPORTED_ACTION/);
+      await page('fill', input, 'never-print-input');
+      await assert.rejects(page('press', input, 'Enter'), /STALE_REF/);
+      const fresh = await page('find', '--name', '关键词');
+      assert.match(fresh.markdown, /nonempty fill press hover/);
+      const keys = ['ArrowDown', 'ArrowUp', 'Escape', 'Enter'];
+      for (const key of keys) {
+        assert.deepEqual(await page('press', ref(fresh, '关键词'), key), { tab, dispatched: true });
+      }
+      const log = (await page('read')).markdown;
+      assert.ok(log.endsWith(keys.map(key => `keydown:${key} keyup:${key}`).join(' ')), log);
+      assert.doesNotMatch(log, /提交/);
+      assert.equal((await cli('tabs')).tabs.find(p => p.tab === tab).active, false);
+    } finally {
+      await page('close');
+    }
+  });
+
+test('real Chrome: targeted scrolling uses nested scrollports and ignores stale targets',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => res.end(`<!doctype html>
+      <style>body { margin:0 } #box { overflow:auto; height:120px; scroll-behavior:smooth }
+        button { display:block; width:80px; height:30px }</style>
+      <div id="box"><button onclick="target.replaceWith(target.cloneNode(true))">替换</button>
+        <div style="height:800px"></div><button id="target" disabled>底部</button></div>
+      <section><button onclick="report.textContent='位置'+box.scrollTop">检查</button><p id="report"></p></section>
+      <div style="height:200vh"></div><button>页尾</button>`));
+    const { tab } = await cli('open', origin, '--wait');
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    const scroll = (snap, label) => page('scroll', '--ref', ref(snap, label));
+    try {
+      const first = await page('snapshot');
+      await page('click', ref(first, '替换'));
+      await assert.rejects(scroll(first, '底部'), /STALE_REF/);
+      await page('click', ref(first, '检查'));
+      assert.match((await page('read')).markdown, /位置0/);
+      const snap = await page('snapshot');
+      const bottom = await scroll(snap, '底部');
+      assert.deepEqual(bottom, { tab, top: 90, left: 0 });
+      assert.deepEqual(await scroll(snap, '底部'), bottom);
+      const end = await scroll(snap, '页尾');
+      assert.ok(end.top > 120);
+      assert.ok((await page('scroll', 'up')).before > 0);
+    } finally {
+      await page('close');
+    }
+  });
+
+test('real Chrome: hover dispatches untrusted events and stops on synchronous replacement',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => res.end(`<!doctype html>
+      <section><button id="menu" onmouseenter="panel.hidden=false">菜单</button></section>
+      <section><button id="swap" onpointerover="this.replaceWith(this.cloneNode(true))">换节点</button></section>
+      <button disabled>禁用</button><p hidden id="panel">菜单内容</p><p id="log"></p>
+      <script>
+        for (const node of [menu, swap]) for (const type of ['pointerover', 'pointerenter', 'mouseover',
+          'mouseenter', 'pointermove', 'mousemove', 'click']) node.addEventListener(type, e => {
+          if (!e.isTrusted && e.clientX > 0 && (!type.startsWith('pointer') || e.pointerType === 'mouse'))
+            log.textContent += type + ' ';
+        });
+        document.addEventListener('mouseover', e => { if (e.target.id === 'swap') log.textContent += '误派发'; });
+      </script>`));
+    const { tab } = await cli('open', origin, '--wait');
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    try {
+      const snap = await page('snapshot');
+      await assert.rejects(page('hover', ref(snap, '禁用')), /UNSUPPORTED_ACTION/);
+      assert.deepEqual(await page('hover', ref(snap, '菜单')), { tab, dispatched: true });
+      await page('wait', '--text', '菜单内容');
+      const replaced = ref(snap, '换节点');
+      await assert.rejects(page('hover', replaced), /OUTCOME_UNKNOWN/);
+      await assert.rejects(page('hover', replaced), /STALE_REF/);
+      assert.match((await page('read')).markdown, /pointerover pointerenter mouseover mouseenter pointermove mousemove pointerover$/);
+    } finally {
+      await page('close');
+    }
+  });
+
 test('real Chrome: an oversized match is truncated without leaving a guessable live reference',
   { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
     const origin = await serve(t, (req, res) => res.end(`
@@ -82,7 +179,7 @@ test('real Chrome: an oversized match is truncated without leaving a guessable l
       await cli('wait', '--tab', tab, '--ready');
       const found = await cli('find', '--tab', tab, '--role', 'button');
       assert.equal(found.truncated, true);
-      assert.equal(found.markdown, `@${found.snapshotId}:e1 button "首项" click`);
+      assert.equal(found.markdown, `@${found.snapshotId}:e1 button "首项" click press hover`);
       await assert.rejects(cli('click', '--tab', tab, `@${found.snapshotId}:e2`), /STALE_REF/);
       assert.ok((await cli('click', '--tab', tab, ref(found, '首项'))).dispatched);
     } finally {
@@ -402,7 +499,7 @@ test('real Chrome: native single-select uses the observed option, checks rollbac
         await assert.rejects(page('select', city, token), /UNSUPPORTED_ACTION/);
       }
       await assert.rejects(page('select', ref(first, '多选'), 'o1'), /UNSUPPORTED_ACTION/);
-      assert.match(first.markdown, /"超长" options-omitted$/m);
+      assert.match(first.markdown, /"超长" options-omitted press hover$/m);
       await assert.rejects(page('select', ref(first, '超长'), 'o1'), /UNSUPPORTED_ACTION/);
       await assert.rejects(page('select', ref(first, '回滚'), 'o2'), /VALUE_MISMATCH/);
       assert.equal((await page('select', city, 'o1')).matched, true);
@@ -477,12 +574,12 @@ test('real Chrome: background search, paged reads, diff, scrolling, history and 
   await page('fill', ref(full, '关键词'), '');
   const changed = await page('diff');
   assert.equal(changed.reset, false);
-  assert.equal(changed.markdown, `- @${full.snapshotId}:e1 textbox "关键词" nonempty fill\n` +
-    `+ @${changed.snapshotId}:e1 textbox "关键词" empty fill`);
+  assert.equal(changed.markdown, `- @${full.snapshotId}:e1 textbox "关键词" nonempty fill press hover\n` +
+    `+ @${changed.snapshotId}:e1 textbox "关键词" empty fill press hover`);
   await page('fill', `@${changed.snapshotId}:e1`, query);
   const reversed = await page('diff');
-  assert.equal(reversed.markdown, `- @${changed.snapshotId}:e1 textbox "关键词" empty fill\n` +
-    `+ @${reversed.snapshotId}:e1 textbox "关键词" nonempty fill`);
+  assert.equal(reversed.markdown, `- @${changed.snapshotId}:e1 textbox "关键词" empty fill press hover\n` +
+    `+ @${reversed.snapshotId}:e1 textbox "关键词" nonempty fill press hover`);
   const matches = (await page('snapshot')).markdown.match(/^@\S+ link "详情"/gm);
   assert.equal(new Set(matches).size, 2);
   await waiting;

@@ -101,7 +101,7 @@ function resultMarkdown(value, indent = '') {
   }).join('\n' + indent);
 }
 
-function markdown(data, params) {
+function markdown(data, params, action) {
   if (Object.hasOwn(data, 'result')) return resultMarkdown(data.result);
   if (data.path !== undefined) return `标签页 ${data.tab} 截图已保存到 ${JSON.stringify(data.path)}（${data.bytes} 字节）。`;
   if (data.tabs) {
@@ -124,11 +124,14 @@ function markdown(data, params) {
     return header + body + (data.truncated ? '\n[已截断]' : '');
   }
   if (data.before !== undefined) return `滚动位置 ${data.before} → ${data.after} px${data.atBoundary ? ' · 已到边界' : ''}`;
+  if (data.top !== undefined) return `目标相对视口位置：左 ${data.left} px，上 ${data.top} px。`;
   if (data.requested) return `已请求${data.requested === 'back' ? '返回' : '刷新'}标签页 ${data.tab}，请核实页面结果。`;
   if (data.closed) return `标签页 ${data.tab} 已关闭。`;
   if (data.condition) return `${data.condition} 已满足 · ${data.elapsedMs} ms`;
   if (data.checked !== undefined) return `已核实：${data.checked ? '选中' : '未选中'}。`;
   if (data.matched) return params.option ? '已选中并回读匹配。' : '已填写并回读匹配。';
+  if (action === 'press') return `已派发合成按键 ${params.key}，请核实页面结果。`;
+  if (action === 'hover') return '已派发合成悬浮事件，请核实页面结果。';
   if (data.dispatched) return '已派发点击，请核实页面结果。';
   if (data.tab !== undefined) return `后台标签页 ${data.tab}`;
   return `已连接 · 协议 v${VERSION} · 扩展 ${data.extensionVersion} · 全站访问：${data.siteAccess ? '已授权' : '未授权'}`;
@@ -142,7 +145,7 @@ function durationMs(value) {
 function parse(args, id) {
   const { values, positionals, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
     tab: { type: 'string' }, interactive: { type: 'boolean', short: 'i' },
-    tabs: { type: 'string' }, wait: { type: 'boolean' },
+    tabs: { type: 'string' }, ref: { type: 'string' }, wait: { type: 'boolean' },
     role: { type: 'string' }, name: { type: 'string' }, exact: { type: 'boolean' },
     scope: { type: 'string' }, context: { type: 'string' }, gone: { type: 'boolean' },
     frames: { type: 'boolean' }, limit: { type: 'string' }, cursor: { type: 'string' },
@@ -187,8 +190,9 @@ function parse(args, id) {
   }
   const keys = action === 'open' ? ['url'] : action === 'fill' ? ['ref', 'text']
     : action === 'select' ? ['ref', 'option']
-    : ['click', 'check', 'uncheck'].includes(action) ? ['ref']
-    : action === 'scroll' ? ['direction'] : action === 'run' ? ['code'] : [];
+    : action === 'press' ? ['ref', 'key']
+    : ['click', 'check', 'uncheck', 'hover'].includes(action) ? ['ref']
+    : action === 'scroll' && params.ref === undefined ? ['direction'] : action === 'run' ? ['code'] : [];
   if (keys.length !== rest.length) return;
   for (const [i, key] of keys.entries()) {
     if (Object.hasOwn(params, key)) return;
@@ -257,6 +261,6 @@ if (json) console.log(JSON.stringify(response));
 else if (tabs) console.log(response.data.results.map(item => batchMarkdown(item, request.params)).join('\n\n'));
 else if (wait && response.ok) console.log(`后台标签页 ${response.data.tab} · ${markdown(response.data, request.params)}`);
 else if (response.error?.tab !== undefined) console.error(`${response.error.code}: 后台标签页 ${response.error.tab} 已创建，等待失败。${response.error.message}`);
-else if (response.ok) console.log(markdown(response.data, request.params));
+else if (response.ok) console.log(markdown(response.data, request.params, request.action));
 else console.error(`${response.error.code}: ${response.error.message}`);
 process.exitCode = response.ok ? 0 : (!request || fileError === 'SCRIPT_FILE_ERROR' ? 2 : 1);

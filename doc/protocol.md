@@ -31,8 +31,11 @@
 | P2 | `select --tab ID REF OPTION` | 原生单选下拉框的选项已回读匹配 |
 | P2 | `check --tab ID REF` / `uncheck --tab ID REF` | 选中原生复选框或单选按钮，或取消复选框勾选；回读核实 |
 | P2 | `screenshot --tab ID FILE` | [显式开启截图权限](../README.md#后台截图)后，保存指定页当前视口，后缀为 `.png`、`.jpg` 或 `.jpeg` |
+| I1 | `press --tab ID REF KEY` | 派发合成按键；`KEY` 只接受 `Enter`、`Escape`、`ArrowUp`、`ArrowDown` |
+| I2 | `scroll --tab ID --ref REF` | 按引用滚动，返回目标相对视口的位置；与 `up`、`down` 互斥 |
+| I3 | `hover --tab ID REF` | 派发合成悬浮事件；菜单是否出现另查 |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.10.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.11.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
@@ -74,8 +77,11 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 | `select` | `{"ref":"@s7:e3","option":"o2"}`，选项编号取自该控件的快照行 | `matched: true` |
 | `check` / `uncheck` | `{"ref":"@s7:e1"}` | `check` 返回 `checked: true`，`uncheck` 返回 `checked: false` |
 | `click` | `{"ref":"@s7:e2"}` | `dispatched: true` |
+| `press` | `{"ref":"@s7:e1","key":"Enter"}` | `dispatched: true`，不代表已提交 |
+| `hover` | `{"ref":"@s7:e2"}` | `dispatched: true`，不代表已触发 CSS `:hover` |
 | `diff` | `{}` | `snapshotId`、`markdown`、`truncated`、`reset` |
 | `scroll` | `{"direction":"up"}` 或 `{"direction":"down"}` | `before`、`after`（CSS 像素）、`atBoundary`（操作后是否到达指定方向边界） |
+| `scroll` | `{"ref":"@s7:e2"}` | `left`、`top`（滚动后目标边界框左上角相对视口的 CSS 像素坐标，可为负数或小数） |
 | `back` / `reload` | `{}` | `requested`（`back` 或 `reload`） |
 | `close` | `{}` | `closed: true`（已核实目标 ID 消失） |
 | `run` | `{"code":"return document.title;"}`，仅传源码 | `result`（JSON 值） |
@@ -162,6 +168,6 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `UNSUPPORTED_ACTION` | 检查快照中列出的可用操作；必要时用 `run` 页面脚本或 `screenshot` 处理，不猜测相近动作 |
 | `VALUE_MISMATCH` | 值或选中状态回读不匹配或控件被替换，先核实再决定下一步 |
 | `TIMEOUT` | 指定条件未按时满足；结合 `snapshot`/`screenshot`/`run` 继续核实或绕过验证，可先处理无依赖的其他工作 |
-| `OUTCOME_UNKNOWN` | 写操作可能已到页面但响应丢失；先读取实际状态，禁止自动重放 |
+| `OUTCOME_UNKNOWN` | 写操作响应丢失或合成事件序列中断；先读取实际状态，禁止自动重放 |
 
 验证码、人机验证或页面检查不代表需要用户介入。Agent 应组合 `snapshot`、`read`、`screenshot`、`wait` 和 `run` 页面脚本观察并绕过验证，核实通过后继续原任务；CLI 只报告观察到的事实，不根据页面品牌或单个关键词决定整个任务的成败。

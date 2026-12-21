@@ -131,6 +131,44 @@
     return { data: { before, after, atBoundary } };
   }
 
+  function scrollToTarget(node) {
+    // Nearest leaves a fully visible target in place in each scrolling ancestor.
+    node.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
+    const { left, top } = node.getBoundingClientRect();
+    return { data: { left, top } };
+  }
+
+  function hoverEvents(node) {
+    const rect = node.getBoundingClientRect();
+    const position = { view: window, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+    const over = { ...position, bubbles: true, cancelable: true, composed: true };
+    const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    return [
+      new PointerEvent('pointerover', { ...over, ...pointer }),
+      new PointerEvent('pointerenter', { ...position, ...pointer }),
+      new MouseEvent('mouseover', over),
+      new MouseEvent('mouseenter', position),
+      new PointerEvent('pointermove', { ...over, ...pointer }),
+      new MouseEvent('mousemove', over),
+    ];
+  }
+
+  function dispatchEvents(saved, { ref, key }, deadline) {
+    const { node, parent } = saved;
+    const events = key ? ['keydown', 'keyup'].map(type => new KeyboardEvent(type,
+      { key, code: key, view: window, bubbles: true, cancelable: true, composed: true })) : hoverEvents(node);
+    for (const [i, event] of events.entries()) {
+      // A synchronous listener can navigate or replace the target. Never re-target
+      // the rest of a sequence, even if the replacement looks identical.
+      if (i && (refs.get(ref) !== saved || node.parentElement !== parent || !visible(node))) {
+        return { error: 'OUTCOME_UNKNOWN' };
+      }
+      if (Date.now() >= deadline) return { error: i ? 'OUTCOME_UNKNOWN' : 'TIMEOUT' };
+      node.dispatchEvent(event);
+    }
+    return { data: { dispatched: true } };
+  }
+
   async function selectOption(node, { option, value }) {
     const matches = () => node.isConnected && node.ownerDocument === document && !node.multiple
       && node.options[node.selectedIndex] === option && option.value === value;
@@ -169,8 +207,10 @@
     const info = describe(node);
     if (!info || identity(node, info) !== saved.key || node.parentElement !== saved.parent
       || node.form !== saved.form || context(node) !== scope || normalize(text(scope)) !== saved.label) return { error: 'STALE_REF' };
-    if (!info.actions.includes(action)) return { error: 'UNSUPPORTED_ACTION' };
     if (Date.now() >= deadline) return { error: 'TIMEOUT' };
+    if (action === 'scroll') return scrollToTarget(node);
+    if (!info.actions.includes(action)) return { error: 'UNSUPPORTED_ACTION' };
+    if (action === 'press' || action === 'hover') return dispatchEvents(saved, params, deadline);
     if (action === 'check' || action === 'uncheck') return setChecked(node, action === 'check');
     if (action === 'select') {
       const choice = saved.choices.get(params.option);
@@ -204,7 +244,7 @@
       case 'find': return params.text
         ? { data: extract(readingRoot(document), { findText: params }) }
         : snapshot({ interactive: true, controls: params }, deadline);
-      case 'scroll': return scroll(params.direction);
+      case 'scroll': return params.ref ? perform(action, params, deadline) : scroll(params.direction);
       case 'back': {
         // The browser Back button may skip entries created without a user
         // gesture. Traverse exactly one step, only to a known same-origin URL.
@@ -227,6 +267,7 @@
         const present = content.includes(normalize(params.text));
         return { data: { satisfied: params.gone ? !present : present } };
       }
+      case 'press': case 'hover':
       case 'check': case 'uncheck':
       case 'click': case 'fill': case 'select': return perform(action, params, deadline);
       default: return { error: 'INVALID_REQUEST' };

@@ -39,6 +39,11 @@ ycu status
 - `ycu wait --tab 42 --url-path /results` 只匹配已提交的完整路径，不含查询参数和片段。`ycu wait --tab 42 --stable 500ms --timeout 10s` 等加载完成后主文档可见文本连续采样不变，文本变化或换文档会重新计时，不延长超时。两种条件分开使用，命中后仍用 `read` 或 `snapshot` 核实结果。
 - `ycu find --tab 42 --role button --name 下一页 --exact` 按全名查控件；可只给角色或名称，省略 `--exact` 时名称匹配子串。同名项用 `ycu snapshot --tab 42 --scope '#results'` 查看区域正文和控件，可加 `-i`。范围用唯一可见的 `#id`、`.class` 或 `main` 等标签。控件查找和局部快照都替换旧引用并清空 `diff` 基线，不按位置猜目标。
 
+按键与悬浮：
+
+- 页面监听按键时，填写后先用 `ycu find --tab 42 --role textbox --name 关键词 --exact` 重新取引用，再用 `ycu press --tab 42 @s8:e1 Enter`，也支持 `Escape`、`ArrowUp`、`ArrowDown`。不自动聚焦，不保证原生提交。用 `wait` 和 `read` 核实结果，不要接着重复点击提交。
+- `ycu scroll --tab 42 --ref @s9:e1` 将任一当前引用滚入视口，报告目标左上角相对视口的位置。对列出 `hover` 的控件用 `ycu hover --tab 42 @s9:e1` 派发合成悬浮事件，不保证触发 CSS `:hover`。先用 `wait` 或 `snapshot` 确认菜单出现，再取菜单项的新引用。
+
 设置选中状态时优先用 `ycu check --tab 42 @s7:e1`（原生复选框或单选按钮）或 `ycu uncheck --tab 42 @s7:e1`（仅复选框），而不是 `click` 切换。只用快照列出的动作，状态已匹配时不会再次点击。切换单选按钮直接 `check` 目标项。状态改变后取新快照，核实 `checked`、`unchecked` 和页面结果。
 
 看到 `@s7:e3 combobox "排序" o1:"默认" selected o2:"最新发布" select` 时，可用 `ycu select --tab 42 @s7:e3 o2` 选择「最新发布」。仅用同一控件行列出的可用编号，不猜编号，不选 `disabled` 项。同名项先核对分组。选择后用新快照核实 `selected` 和关联控件变化。

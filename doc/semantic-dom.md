@@ -64,6 +64,11 @@
 | `check` / `uncheck` | 可写的原生复选框；原生单选按钮仅支持 `check` | 状态已匹配时不点击，否则调用一次原生 `click()`，再回读 `checked` |
 | `click` | 可见且可用的链接、按钮等 | 区分事件已派发和业务生效；导航、新内容或状态变化由下一次观察确认 |
 | `scroll` | 主文档滚动区域 | 比较前后位置，说明是否已到底或到顶 |
+| `scroll --ref` | 任一有效控件引用，含禁用项 | 逐层按最近边缘立即滚动，回读目标边界框的 `left`、`top`，不判断遮挡 |
+| `press` | 列出 `press` 的控件 | 在原节点派发 `keydown`、`keyup`，不聚焦或补点 |
+| `hover` | 列出 `hover` 的控件 | 以目标中心为坐标派发 `pointerover`、`pointerenter`、`mouseover`、`mouseenter`、`pointermove`、`mousemove` |
+
+禁用项、密码框、文件框及不支持的链接或提交目的地不提供 `press` 和 `hover`。合成事件的 `isTrusted` 为 `false`；`dispatched` 只表示派发完成，不确认原生默认动作、CSS `:hover` 或页面业务结果。先用 `wait`、`read` 或快照核实。若监听器在序列中途移除或替换节点，停止派发并返回 `OUTCOME_UNKNOWN`，不寻找替代目标。
 
 快照在控件行内列出选项编号、分组与显示标签，不输出 `value` 属性。编号从 `o1` 开始，跳过隐藏或无标签选项后可能不连续。禁用选项和禁用分组内的选项标记 `disabled`，不可操作。重复选择当前项不再触发事件。`read` 和 `wait` 不包含选项列表。
 

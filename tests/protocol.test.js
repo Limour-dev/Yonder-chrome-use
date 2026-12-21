@@ -136,6 +136,9 @@ test('page request schemas require explicit targets, bounded waits and safe open
     ['read', { cursor: 'c' + '1'.repeat(32) }, { markdown: '末尾', truncated: false, nextCursor: null }],
     ['diff', {}, { snapshotId: 's8', markdown: '', truncated: false, reset: false }],
     ['scroll', { direction: 'down' }, { before: 0, after: 45.5, atBoundary: true }],
+    ['scroll', { ref }, { left: 0, top: -2.5 }],
+    ['hover', { ref }, { dispatched: true }],
+    ...['Enter', 'Escape', 'ArrowUp', 'ArrowDown'].map(key => ['press', { ref, key }, { dispatched: true }]),
     ['back', {}, { requested: 'back' }],
     ['reload', {}, { requested: 'reload' }],
     ['close', {}, { closed: true }],
@@ -162,9 +165,17 @@ test('page request schemas require explicit targets, bounded waits and safe open
   for (const params of [{}, { ready: false }, { text: ' ' }, { ready: true, text: 'x' }]) {
     assert.ok(!validRequest({ ...wait, params }));
   }
-  for (const action of ['click', 'check', 'uncheck']) {
+  for (const action of ['click', 'check', 'uncheck', 'scroll', 'hover']) {
     assert.ok(!validRequest({ ...wait, action, params: { ref: 'button' } }));
   }
+  for (const key of ['', 'Tab', 'enter', 'ArrowLeft', ['Enter'], null]) {
+    assert.ok(!validRequest({ ...wait, action: 'press', params: { ref, key } }));
+  }
+  assert.ok(!validRequest({ ...wait, action: 'scroll', params: { ref, direction: 'up' } }));
+  const position = { v: 1, id: req.id, ok: true, data: { tab: 1, left: 0, top: 2 } };
+  assert.ok(!validResponse(position, { ...wait, action: 'scroll', params: { direction: 'down' } }));
+  assert.ok(!validResponse({ ...position, data: { ...position.data, top: Infinity } },
+    { ...wait, action: 'scroll', params: { ref } }));
   for (const action of ['check', 'uncheck']) {
     const request = { ...wait, action, params: { ref } };
     for (const checked of [action !== 'check', null, 0, 'false']) {

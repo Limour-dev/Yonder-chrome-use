@@ -18,8 +18,8 @@ ycu snapshot --tab 42 -i
 假设页面返回：
 
 ```text
-@s7:e1 textbox "关键词" empty fill
-@s7:e2 button "搜索" click
+@s7:e1 textbox "关键词" empty fill press hover
+@s7:e2 button "搜索" click press hover
 ```
 
 ```bash
