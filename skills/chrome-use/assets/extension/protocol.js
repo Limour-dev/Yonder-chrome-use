@@ -1,10 +1,10 @@
 // Shared by the MV3 worker, Native Host and CLI. Keep this module browser-safe.
 export const VERSION = 1;
 export const MAX_BYTES = 900 * 1024;
-const writes = ['open', 'run', 'fill', 'select', 'check', 'uncheck', 'click', 'press', 'hover', 'scroll', 'back', 'reload', 'close'];
+const writes = ['open', 'activate', 'run', 'fill', 'select', 'check', 'uncheck', 'click', 'press', 'hover', 'scroll', 'back', 'reload', 'close'];
 
 const messages = {
-  INVALID_REQUEST: '请求格式不正确。用法：ycu status|doctor|tabs|open|batch|snapshot|find|screenshot|read|wait|run|fill|select|check|uncheck|click|press|hover|diff|scroll|back|reload|close [参数] [--json]',
+  INVALID_REQUEST: '请求格式不正确。用法：ycu status|doctor|tabs|open|activate|batch|snapshot|find|screenshot|read|wait|run|fill|select|check|uncheck|click|press|hover|diff|scroll|back|reload|close [参数] [--json]',
   INVALID_RESPONSE: '浏览器返回了无效响应。',
   NOT_CONNECTED: '未连接到扩展，请检查 Chrome、扩展和 Native Host 注册。',
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',
@@ -110,10 +110,10 @@ export function validRequest(req) {
         && Number.isInteger(p.limit) && p.limit >= 2 && p.limit <= 120000);
     }
     case 'status': case 'doctor': case 'tabs': case 'diff':
-    case 'back': case 'reload': case 'close': return fields(p);
+    case 'activate': case 'back': case 'reload': case 'close': return fields(p);
     case 'scroll': return (fields(p, 'direction') && ['up', 'down'].includes(p.direction))
       || (fields(p, 'ref') && ref(p.ref));
-    case 'open': return fields(p, 'url') && validUrl(p.url);
+    case 'open': return (fields(p, 'url') || (fields(p, 'url', 'active') && p.active === true)) && validUrl(p.url);
     case 'run': return fields(p, 'code') && typeof p.code === 'string' && !!p.code.trim();
     case 'screenshot': return fields(p, 'format') && ['png', 'jpeg'].includes(p.format);
     case 'snapshot': return (fields(p, 'interactive') || (fields(p, 'interactive', 'scope')
@@ -195,6 +195,7 @@ export function validResponse(res, req) {
     }
     case 'tabs': return fields(data, 'tabs') && Array.isArray(data.tabs) && data.tabs.every(validTab);
     case 'open': return fields(data, 'tab') && tabId(data.tab);
+    case 'activate': return fields(data, 'tab', 'active') && data.active === true;
     case 'run': return fields(data, 'tab', 'result') && validResult(data.result);
     case 'screenshot': return fields(data, 'tab', 'image') && validImage(data.image, req.params.format);
     case 'back': case 'reload': return fields(data, 'tab', 'requested') && data.requested === req.action;

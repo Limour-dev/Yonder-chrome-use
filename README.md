@@ -5,7 +5,7 @@
 
 ## 连接 Chrome（Linux）
 
-支持查看标签页、后台打开网页、读取正文和差异、等待内容、按快照引用填写、勾选、选择下拉选项和点击，滚动、返回、刷新、关闭后台页、[后台截图](#后台截图)、[在页面执行 JS 文件](#在页面执行-js-文件)，以及组合这些能力[绕过验证码和页面验证](#验证码与页面验证)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
+支持查看标签页、后台打开网页、[按需激活标签页](#前台兜底)、读取正文和差异、等待内容、按快照引用填写、勾选、选择下拉选项和点击，滚动、返回、刷新、关闭后台页、[后台截图](#后台截图)、[在页面执行 JS 文件](#在页面执行-js-文件)，以及组合这些能力[绕过验证码和页面验证](#验证码与页面验证)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
 
 macOS 适配待实机验收。试用步骤与 Linux 相同，注册脚本使用当前用户的 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`，启动器和 Socket 仍在 `~/.ycu/`。见[平台验收记录](doc/development.md#后续开发清单)。
 
@@ -40,17 +40,17 @@ ycu status
 ycu tabs
 ```
 
-CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JSON 响应。`status` 显示连接和全站授权状态。`tabs` 中 `*` 表示所在窗口的活动页。`NOT_CONNECTED` 表示未连接，`PERMISSION_DENIED` 表示缺少全站授权。CLI 不会启动浏览器或切换标签页。
+CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JSON 响应。`status` 显示连接和全站授权状态。`tabs` 中 `*` 表示所在窗口的活动页。`NOT_CONNECTED` 表示未连接，`PERMISSION_DENIED` 表示缺少全站授权。CLI 不启动浏览器，默认不切换标签页。
 
 连接异常或升级后，运行 `ycu doctor`（机器读取用 `ycu doctor --json`）。它只读检查 Node.js、当前用户的注册文件、启动器、Socket、扩展版本和授权；断连时仍输出本地结果。基础项异常时退出 `1`。可选项「未启用」不影响基础操作，「无法探测」不代表已关闭。诊断不启动 Chrome、不修改配置、不读取标签页或实际截图。
 
 启动器 `~/.ycu/chrome-host` 固定 Node 和 Skill 的绝对路径。路径或扩展 ID 变化后重新注册并重载扩展。卸载时先移除扩展，再删除注册脚本打印的清单文件、启动器、`~/.local/bin/ycu` 软链接和 Skill。参见[权限与信任边界](doc/architecture.md)。
 
-### 升级到 1.0.0
+### 升级到 1.1.0
 
 1. 同步更新整个 Skill，不混用不同版本的 CLI、Host 和扩展。Node 或 Skill 路径、扩展 ID 变化时重新注册。需要截图时按原选择重新配置，更新可能还原默认权限。
 2. 在 `chrome://extensions` 重新加载扩展以重启 Host，确认全站授权。从 0.1 升级还需确认 `scripting` 权限。
-3. 用 `ycu doctor` 核对基础项，`ycu status` 应显示扩展 `1.0.0`、协议 `v1`。重新列出标签页并获取快照；不要复用升级前的引用或游标。
+3. 用 `ycu doctor` 核对基础项，`ycu status` 应显示扩展 `1.1.0`、协议 `v1`。重新列出标签页并获取快照；不要复用升级前的引用或游标。
 
 [稳定契约](doc/protocol.md#稳定范围与兼容性)覆盖 Linux 版命令和 JSON 接口。Markdown 面向人阅读，自动化按 `--json` 的字段和错误码处理。
 
@@ -72,6 +72,22 @@ ycu read --tab 42
 `wait --ready` 在主文档结束 `loading` 且有正文或可见控件时返回，纯搜索表单也可以就绪。重定向期间只重新探测原标签页。核实搜索结果用 `--text`，不匹配输入值。默认 15 秒的超时预算包括连接、传输、排队和页面探测。
 
 `snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。默认处理 HTTP(S) 主文档的普通 DOM。遇到验证码或页面验证时不要停下等待用户，按[验证码与页面验证](#验证码与页面验证)结合截图与 `run` 绕过。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
+
+## 前台兜底
+
+阅读、搜索和提取信息默认用后台页。若动态内容迟迟不出现、截图空白或停在旧画面，先核对目标和加载状态。确需前台渲染时，优先激活已有页，不重新打开或重放提交：
+
+```bash
+ycu tabs                       # 记录原活动页，例如 17
+ycu activate --tab 42          # 选中已有页
+ycu wait --tab 42 --text '图表已加载'
+ycu tabs                       # 确认用户没有切到其他页
+ycu activate --tab 17          # 可选：切回已确认的原页
+```
+
+已知新页面需要前台时，用 `ycu open 'https://example.org/' --active --wait`。`--active` 也可单独使用。两种方式都只选中窗口内的标签页，不强制聚焦或还原窗口，不保证 `document.hasFocus()` 为真。`--ready` 不保证画面已绘制；视觉结果用截图核实。
+
+CLI 不自动切回。多个窗口可能各有一个 `*`；无法确认原页、原页已消失或用户已切换时，不猜测恢复目标。
 
 ## 按键、定位与悬浮
 
@@ -242,6 +258,8 @@ ycu diff --tab 42
 `ycu back --tab 42` 只返回可确认的同源上一页。`ycu reload --tab 42` 请求刷新。导航后用 `wait --text` 和 `read` 核实实际内容。`ycu close --tab 42` 拒绝关闭窗口的活动页，成功表示已核实目标消失。
 
 开发测试：`node --test` 默认只用临时目录和模拟的 Chrome API。已连接**独立测试 Profile** 时，运行 `YCU_TEST_CHROME=1 node --test tests/search.test.js` 实测浏览器链路。已开启相应权限时，在命令前加 `YCU_TEST_RUN=1` 测试 `run`，加 `YCU_TEST_SCREENSHOT=1` 测试后台截图。测试仅在回环地址临时提供[搜索页](tests/search.html)和嵌套子页，成功时关闭本次创建的后台标签页。
+
+前台测试另加 `YCU_TEST_ACTIVE=1`。使用单窗口、已选中普通 HTTP(S) 页的独立测试 Profile；测试会切换标签页并在结束时切回原页。
 
 ## 开启自动开发
 

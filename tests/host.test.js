@@ -460,6 +460,45 @@ test('open --wait creates once, shares the deadline and keeps the ID even if wai
   assert.deepEqual(host.frames.map(r => r.action), ['open']);
 });
 
+test('foreground open labels creation and wait results; activate requires a confirmed reply', async t => {
+  const { start, socket, cli } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const url = 'https://example.org/';
+  const respond = (id, data) => host.stdin.write(nativeFrame({ v: 1, id, ok: true, data }));
+  for (const mode of ['plain', 'ready', 'failed']) {
+    const pending = cli('open', url, '--active', ...(mode === 'plain' ? [] : ['--wait']));
+    await waitFor(() => host.frames.length === 1);
+    const open = host.frames.shift();
+    assert.deepEqual(open.params, { url, active: true });
+    respond(open.id, { tab: 42 });
+    if (mode !== 'plain') {
+      await waitFor(() => host.frames.length === 1);
+      const wait = host.frames.shift();
+      assert.deepEqual(wait, { ...open, id: wait.id, action: 'wait', tab: 42, params: { ready: true } });
+      if (mode === 'ready') respond(wait.id, { tab: 42, condition: 'ready', elapsedMs: 5 });
+      else host.stdin.write(nativeFrame({ v: 1, id: wait.id, ok: false, error: { code: 'TIMEOUT', message: '' } }));
+    }
+    const { code, out, err } = await pending;
+    assert.equal(code, mode === 'failed' ? 1 : 0);
+    if (mode === 'failed') assert.match(err, /^TIMEOUT: 前台标签页 42 已创建/);
+    else assert.equal(out, mode === 'ready' ? '前台标签页 42 · ready 已满足 · 5 ms\n' : '前台标签页 42\n');
+  }
+  const selected = cli('activate', '--tab', '41');
+  await waitFor(() => host.frames.length === 1);
+  const activate = host.frames.shift();
+  assert.equal(activate.action, 'activate');
+  assert.equal(activate.tab, 41);
+  assert.deepEqual(activate.params, {});
+  respond(activate.id, { tab: 41, active: true });
+  assert.match((await selected).out, /标签页 41 .*激活/);
+  const lost = cli('activate', '--tab', '42', '--json');
+  await waitFor(() => host.frames.length === 1);
+  host.stdin.end();
+  assert.equal(JSON.parse((await lost).out).error.code, 'OUTCOME_UNKNOWN');
+  assert.equal(host.frames.length, 1);
+});
+
 test('batch limits concurrency and preserves ordered successes alongside timeouts and wrong-tab replies', async t => {
   const { start, socket, cli } = sandbox(t);
   const host = start();
@@ -521,6 +560,9 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
   for (const args of [['read'], ['snapshot', '--tab', '-1'], ['wait', '--tab', '2', '--text', 'secret', '--ready'],
     ['wait', '--tab', '2', '--ready', '--timeout', '61s'], ['read', '--tab', '2', '--tab', '3'],
     ['open', 'https://example.org/', '--timeout', '2s'], ['open', 'https://example.org/', '--wait', '--ready'],
+    ['open', 'https://example.org/', '--active', '--active'], ['read', '--tab', '2', '--active'],
+    ['activate'], ['activate', '--tab', '2', '--active'], ['activate', '--tab', '2', '--wait'],
+    ['activate', '--tab', '2', '3'], ['batch', 'activate', '--tabs', '1,2'],
     ['wait', '--tab', '2', '--wait', '--ready'], ['read', '--tabs', '1,2'], ['batch', 'read', '--tab', '2'],
     ['batch', 'read', '--tabs', '1,2', '--tab', '2'], ['batch', 'read', '--tabs', '2,02'], ['batch', 'read', '--tabs', '2'],
     ['batch', 'read', '--tabs', '1,2,'], ['batch', 'read', '--tabs', '1,2147483648'],

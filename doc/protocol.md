@@ -6,12 +6,12 @@
 
 ## 稳定范围与兼容性
 
-1.0.0 稳定范围是 Linux 上的单用户、单普通 Chrome Profile、Node.js 22+ 及下表全部命令。`run` 和两种截图仍需各自的可选能力。稳定接口包括命令参数、JSON 字段含义、错误码、退出码、截止时间和引用规则，不包括提示文案、Markdown 排版、页面内容或网站的业务结果。产品版本与传输协议版本独立，1.0.0 沿用 `v:1`。
+1.1.0 稳定范围是 Linux 上的单用户、单普通 Chrome Profile、Node.js 22+ 及下表全部命令。`run` 和两种截图仍需各自的可选能力。稳定接口包括命令参数、JSON 字段含义、错误码、退出码、截止时间和引用规则，不包括提示文案、Markdown 排版、页面内容或网站的业务结果。产品版本与传输协议版本独立，1.1.0 沿用 `v:1`。
 
 - **参数**：标签页 ID 为 0–2147483647 的十进制整数；不接受重复选项、未知字段或没有目标的页面命令。`-i` 等价于 `--interactive`。`--` 后按位置参数处理，例如传入字面量 `--json`。所有命令默认 15 秒，只有 `wait`、`run`、`open --wait`、`batch` 接受 `--timeout`（1–60000 毫秒）。
 - **结果**：JSON 成功为 `{v,id,ok:true,data}`，失败为 `{v,id,ok:false,error:{code,message}}`。诊断和批量查询运行失败仍可含 `data`；已创建页面的等待错误含 `error.tab`。`0` 表示成功，`2` 表示 CLI 参数错误或本地 `SCRIPT_FILE_ERROR`，其他错误为 `1`，包括远端 `INVALID_REQUEST` 和文件超限。CLI 组合输出不可直接当作传输响应。
 - **引用**：只使用该标签页当前主文档最近一次成功 `snapshot`、控件 `find` 或 `diff` 中实际列出的新引用。即使无匹配或无变化也替换整组引用；差异中的删除行不可操作。`read`、正文 `find`、`wait` 和截图不替换引用。动作前复核节点、范围、上下文和状态；操作后页面可能已变。导航、同文档历史项变化和换文档都会使旧引用和分页游标失效。响应丢失后先重新观察，不自动重放写操作。
-- **升级**：保留旧 v1 中仍符合本表的请求形状，包括省略 `deadlineMs` 的请求，不承诺跨版本混装。0.9.1 前的端点不识别截止时间，早于 0.13.0 的端点不支持 `doctor`；未知动作、字段和错误码不会被静默忽略。按[升级步骤](../README.md#升级到-100)同步更新后重新握手。
+- **升级**：保留旧 v1 中仍符合本表的请求形状，包括省略 `deadlineMs` 的请求，不承诺跨版本混装。0.9.1 前的端点不识别截止时间，早于 0.13.0 的端点不支持 `doctor`，早于 1.1.0 的端点不支持 `open --active` 和 `activate`；未知动作、字段和错误码不会被静默忽略。按[升级步骤](../README.md#升级到-110)同步更新后重新握手。
 
 ## 命令面
 
@@ -20,8 +20,9 @@
 | P0 | `status` | 扩展往返握手，协议版本和扩展版本；不只检查 Socket 文件 |
 | D1 | `doctor` | 只读检查本地配置和已连接扩展的能力，断连时保留本地报告 |
 | P0 | `tabs` | 可操作的 HTTP(S) 标签页 ID、标题、脱敏 URL、是否前台 |
-| P1 | `open URL` | 新后台页的 `tab`，不表示页面已加载 |
-| O6 | `open URL --wait [--timeout 15s]` | 在新后台页上等 `--ready`，返回 `tab`、`condition`、`elapsedMs` |
+| P1 | `open URL [--active]` | 新页的 `tab`，默认后台，不表示页面已加载 |
+| O6 | `open URL [--active] --wait [--timeout 15s]` | 在新页上等 `--ready`，返回 `tab`、`condition`、`elapsedMs` |
+| 1.1 | `activate --tab ID` | 在所在窗口选中指定页，返回 `tab`、`active: true` |
 | O7 | `batch ACTION --tabs ID,ID,… [查询参数] [--timeout 15s]` | 同一种查询的逐页结果或错误 |
 | P1 | `snapshot --tab ID [-i] [--scope SELECTOR]` | Markdown、快照 ID；`-i` 仅交互元素 |
 | O1 | `find --tab ID [--role ROLE] [--name NAME [--exact]]` | 匹配的控件快照；角色、名称至少给一个 |
@@ -45,9 +46,11 @@
 | I2 | `scroll --tab ID --ref REF` | 按引用滚动，返回目标相对视口的位置；与 `up`、`down` 互斥 |
 | I3 | `hover --tab ID REF` | 派发合成悬浮事件；菜单是否出现另查 |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"1.0.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"1.1.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
+
+`open --active` 在创建时请求选中新页；`activate` 只操作指定的普通 HTTP(S) 页，已选中时直接成功。两者不强制聚焦窗口，不保证绘制完成，也不自动恢复。可在切换前后用 `tabs` 核对，再用 `activate` 切回已确认的原页。两者均为写操作，发送后丢失响应返回 `OUTCOME_UNKNOWN`。
 
 `wait --ready` 要求主文档已结束 `loading`，且有可读正文或快照能识别的可见控件，不保证业务结果就绪。`--text` 匹配规范化的可见文本，不匹配输入值。默认 15 秒，最大 60 秒。主文档替换导致探测中断时，只在剩余时间内重新检查原标签页和授权。撤权、受限页面和标签页消失分别返回 `PERMISSION_DENIED`、`RESTRICTED_PAGE` 和 `TAB_GONE`。等待不得触发重复导航、点击或表单提交。不要基于单个关键词断言站点拒绝访问；出现验证码或页面检查时结合 `snapshot`、`screenshot` 和 `run` 继续尝试并核实。
 
@@ -73,7 +76,7 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 
 以下两种调用由 CLI 组合现有 v1 请求，各子请求使用独立的 ID 和短连接，沿用同一 `deadlineMs`（默认 15 秒，最大 60 秒）。组合结果只在 CLI 输出，不是新的 Host 消息格式。
 
-- `open URL --wait` 先发一次 `open`，确认创建后只对返回的 `tab` 发 `wait --ready`。成功时使用 `wait` 的 `data`，`elapsedMs` 只计等待阶段。创建结果未知时返回 `OUTCOME_UNKNOWN`，不猜测 ID。已确认创建而等待失败时，保留等待错误码并在 CLI 的 `error` 中增加 `tab`；不关闭、不重开。不带 `--wait` 时保持原行为，不接收 `--timeout`。
+- `open URL [--active] --wait` 先发一次 `open`（仅此请求可带 `active`），确认创建后只对返回的 `tab` 发 `wait --ready`。成功时使用 `wait` 的 `data`，`elapsedMs` 只计等待阶段。创建结果未知时返回 `OUTCOME_UNKNOWN`，不猜测 ID。已确认创建而等待失败时，保留等待错误码并在 CLI 的 `error` 中增加 `tab`；不关闭、不重开。不带 `--wait` 时保持原行为，不接收 `--timeout`。
 - `batch ACTION --tabs 42,57` 只接受 `read`、`snapshot`、`find`、`diff`、`wait` 和各自的查询参数，不接受 `--cursor`、`--tab`、截图或写操作。逗号分隔 2–16 个不同的十进制标签页 ID。整批校验通过才发送，最多 4 个在途请求；到期未发出的页也记 `TIMEOUT`。快照引用、差异基线和分页状态按单页规则分别更新。
 - `batch` 按输入顺序在 stdout 逐页显示成功结果和错误。JSON 的 `data.results` 依次为 `{tab, ok:true, data}` 或 `{tab, ok:false, error}`，其中 `data` 与单页一致。全部成功退出 `0`；任一页失败退出 `1`，顶层 `ok:false`、`error` 取首个失败项，仍返回 `data.results`。参数不合法退出 `2`，没有逐页结果。
 - 批量总输出不超过 900 KiB。按输入顺序为完整结果分配 UTF-8 字节预算，预留错误和封装空间；放不下的页改报 `TOO_LARGE`，继续保留能放下的后续结果。此时对应文档的引用可能已更新，操作前单独重取快照。
@@ -84,7 +87,8 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 
 | 命令 | `params` | `data` 中的额外字段 |
 | --- | --- | --- |
-| `open` | `{"url":"https://example.org/"}`，不接受 URL 用户名或密码 | 无 |
+| `open` | `{"url":"https://example.org/"}`，可加 `"active":true`，不接受 URL 用户名或密码 | 无 |
+| `activate` | `{}` | `active: true` |
 | `snapshot` | `{"interactive":false}`，可加 `"scope":"#items"` | `snapshotId`、`markdown`、`truncated` |
 | `find` 控件 | `{"role":"button","name":"搜索","exact":true}` | `snapshotId`、`markdown`、`truncated` |
 | `find` 正文 | `{"text":"商品详情","context":2}` | `markdown`、`truncated` |
@@ -176,7 +180,7 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `DOM_LIMIT` | 单次 DOM 遍历超过 10 万次访问或深度 128；不返回部分结果，改用 `snapshot --scope` 缩小范围 |
 | `SCREENSHOT_DISABLED` | 活动页需要 `visible` 配置并重新加载扩展；未启用时改用 `snapshot`/`read`/`run`，不因此停下或转交用户 |
 | `BACKGROUND_CAPTURE_DISABLED` | 非活动页需要单独授权 `background`；未启用时改用 `snapshot`/`read`/`run` 或活动页截图，不自动提权 |
-| `SCREENSHOT_FAILED` | 核实目标、活动页和截图频率（`captureVisibleTab` 每秒最多两次），不切换前台 |
+| `SCREENSHOT_FAILED` | 核实目标、活动页和截图频率（`captureVisibleTab` 每秒最多两次），截图本身不切换前台，渲染异常时可单独[激活目标](../README.md#前台兜底) |
 | `SCREENSHOT_FILE_ERROR` | 选择可写目录和未使用的新文件名 |
 | `SCRIPT_FILE_ERROR` | 检查本地文件、读取权限和 UTF-8 编码（退出码 2） |
 | `USER_SCRIPTS_DISABLED` | 检查 Chrome 版本和该扩展的用户脚本开关；未开启时改用 `snapshot`/`screenshot` 尽力处理 |

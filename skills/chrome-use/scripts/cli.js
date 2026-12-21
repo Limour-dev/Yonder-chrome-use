@@ -102,6 +102,10 @@ function resultMarkdown(value, indent = '') {
   }).join('\n' + indent);
 }
 
+function openedTab(tab, params) {
+  return `${params.active ? '前台' : '后台'}标签页 ${tab}`;
+}
+
 function markdown(data, params, action) {
   if (Object.hasOwn(data, 'result')) return resultMarkdown(data.result);
   if (data.path !== undefined) return `标签页 ${data.tab} 截图已保存到 ${JSON.stringify(data.path)}（${data.bytes} 字节）。`;
@@ -134,7 +138,8 @@ function markdown(data, params, action) {
   if (action === 'press') return `已派发合成按键 ${params.key}，请核实页面结果。`;
   if (action === 'hover') return '已派发合成悬浮事件，请核实页面结果。';
   if (data.dispatched) return '已派发点击，请核实页面结果。';
-  if (data.tab !== undefined) return `后台标签页 ${data.tab}`;
+  if (action === 'activate') return `标签页 ${data.tab} 已在所在窗口激活。`;
+  if (action === 'open') return openedTab(data.tab, params);
   return `已连接 · 协议 v${VERSION} · 扩展 ${data.extensionVersion} · 全站访问：${data.siteAccess ? '已授权' : '未授权'}`;
 }
 
@@ -146,7 +151,7 @@ function durationMs(value) {
 function parse(args, id) {
   const { values, positionals, tokens } = parseArgs({ args, tokens: true, allowPositionals: true, options: {
     tab: { type: 'string' }, interactive: { type: 'boolean', short: 'i' },
-    tabs: { type: 'string' }, ref: { type: 'string' }, wait: { type: 'boolean' },
+    tabs: { type: 'string' }, ref: { type: 'string' }, wait: { type: 'boolean' }, active: { type: 'boolean' },
     role: { type: 'string' }, name: { type: 'string' }, exact: { type: 'boolean' },
     scope: { type: 'string' }, context: { type: 'string' }, gone: { type: 'boolean' },
     frames: { type: 'boolean' }, limit: { type: 'string' }, cursor: { type: 'string' },
@@ -262,8 +267,8 @@ if (response.ok && request.action === 'screenshot') {
 if (json) console.log(JSON.stringify(response));
 else if (request?.action === 'doctor') console.log(doctorMarkdown(response));
 else if (tabs) console.log(response.data.results.map(item => batchMarkdown(item, request.params)).join('\n\n'));
-else if (wait && response.ok) console.log(`后台标签页 ${response.data.tab} · ${markdown(response.data, request.params)}`);
-else if (response.error?.tab !== undefined) console.error(`${response.error.code}: 后台标签页 ${response.error.tab} 已创建，等待失败。${response.error.message}`);
+else if (wait && response.ok) console.log(`${openedTab(response.data.tab, request.params)} · ${markdown(response.data, request.params)}`);
+else if (response.error?.tab !== undefined) console.error(`${response.error.code}: ${openedTab(response.error.tab, request.params)} 已创建，等待失败。${response.error.message}`);
 else if (response.ok) console.log(markdown(response.data, request.params, request.action));
 else console.error(`${response.error.code}: ${response.error.message}`);
 process.exitCode = response.ok ? 0 : (!request || fileError === 'SCRIPT_FILE_ERROR' ? 2 : 1);

@@ -1,6 +1,6 @@
 ---
 name: chrome-use
-description: 当用户需要在本机 Chrome 中查看标签页、后台打开网页、截图、读取正文、站内检索、填写表单或核实操作结果时使用；遇到验证码或页面验证时结合截图和页面 JS 绕过。也可指导首次连接。
+description: 当用户需要在本机 Chrome 中查看标签页、后台打开网页、按需激活标签页、截图、读取正文、站内检索、填写表单或核实操作结果时使用；遇到验证码或页面验证时结合截图和页面 JS 绕过。也可指导首次连接。
 compatibility: Linux（macOS 适配待实机验收）、Node.js 22+、Google Chrome 普通 Profile。首次连接需要用户加载随附扩展并注册 Native Host。
 license: 见 LICENSE
 ---
@@ -30,7 +30,7 @@ ycu status
 ## 操作流程
 
 1. 用 `ycu status` 确认连接和全站授权。未连接或未授权时记录状态，不启动浏览器或修改权限。
-2. 用 `ycu tabs` 核对已有目标，或用 `ycu open 'https://example.org/search' --wait` 打开新后台页并等待就绪。记录返回的标签页 ID。等待失败时用提示或 `error.tab` 中的 ID 继续观察，不重复打开。不要根据活动页猜目标；不切换前台。
+2. 用 `ycu tabs` 核对已有目标，或用 `ycu open 'https://example.org/search' --wait` 打开新后台页并等待就绪。记录返回的标签页 ID。等待失败时用提示或 `error.tab` 中的 ID 继续观察，不重复打开。不要根据活动页猜目标；默认保持后台。
 3. 尚未等待时用 `ycu wait --tab 42 --ready` 等主文档结束 `loading` 并出现正文或可见控件。重定向时继续等待原标签页。`ycu read --tab 42` 查正文；`ycu snapshot --tab 42` 查看上下文和控件；`-i` 只列控件。同名目标先核对所在段落。
 4. 仅使用该页最近快照生成且列出相应动作的引用。例如 `ycu fill --tab 42 @s7:e1 'Rust 数据库'`，回读匹配后再 `ycu click --tab 42 @s7:e2`。示例 ID 和引用须替换为实际返回值。不要把密码或令牌作为命令行参数。
 5. 「已派发点击」不代表提交成功。用 `ycu wait --tab 42 --text '搜索结果' --timeout 15s` 和 `ycu read --tab 42` 核对查询词和结果。`--text` 不匹配输入值；超时预算包含连接、传输、排队和探测。等待和读取不替换引用；重新快照会替换引用。
@@ -52,9 +52,15 @@ ycu status
 
 看到 `@s7:e3 combobox "排序" o1:"默认" selected o2:"最新发布" select` 时，可用 `ycu select --tab 42 @s7:e3 o2` 选择「最新发布」。仅用同一控件行列出的可用编号，不猜编号，不选 `disabled` 项。同名项先核对分组。选择后用新快照核实 `selected` 和关联控件变化。
 
+## 后台优先，前台兜底
+
+- 普通阅读、搜索和提取信息保持后台。动态内容长期不加载、截图空白或停在旧画面、交互依赖页面可见性或焦点时，先核对目标和加载状态。确需切换且用户允许时，先用 `ycu tabs` 记录原活动页，再用 `ycu activate --tab 42` 激活已有目标。已知需要前台的新页用 `ycu open 'https://example.org/' --active --wait`。不要并行切页。
+- 激活只选中窗口内的标签页，不抢系统焦点，不保证 `document.hasFocus()` 为真。用 `wait` 等目标内容，再取新快照；DOM 就绪不代表画面已绘制，视觉结果用截图核实。不要因切页而重复打开或重放写操作。
+- 操作结束后可切回原页。先用 `ycu tabs` 核对操作页仍带 `*`、原页仍在且能确认属于同一窗口，再用 `ycu activate --tab 17` 切回实际记录的 ID。多窗口可能有多个 `*`；用户已切走、要求保留目标或无法确认原页时不切回。
+
 ## 后台截图
 
-需要观察当前视口（包括验证码、图形/滑块验证、Canvas、跨源区域或视觉状态）时即可截图，不必等待用户要求。先用 `ycu tabs` 确认目标，等待所需内容出现，再用 `ycu screenshot --tab 42 ./page.png` 保存该页当前视口。使用可信的本地新路径，不覆盖已有文件。截图保留输入内容和跨源子页等原始像素，不自动上传。`TOO_LARGE` 时可改用 `.jpg`。`SCREENSHOT_FAILED` 时先核实页面，不切到前台补截。
+需要观察当前视口（包括验证码、图形/滑块验证、Canvas、跨源区域或视觉状态）时即可截图，不必等待用户要求。先用 `ycu tabs` 确认目标，等待所需内容出现，再用 `ycu screenshot --tab 42 ./page.png` 保存该页当前视口。使用可信的本地新路径，不覆盖已有文件。截图保留输入内容和跨源子页等原始像素，不自动上传。`TOO_LARGE` 时可改用 `.jpg`。`SCREENSHOT_FAILED` 时先核实页面，截图命令本身不切页；确认是后台渲染问题时按上节处理。
 
 `ycu tabs` 中带 `*` 的页使用 `captureVisibleTab`，失败不改用调试器。`SCREENSHOT_DISABLED` 或 `BACKGROUND_CAPTURE_DISABLED` 时不要因截图权限停下：优先改用 `snapshot`、`read` 或 `run` 页面脚本继续。仅在用户明确同意配置截图权限时，在本 Skill 目录运行 `node scripts/screenshot-permission.js visible`（增加 `<all_urls>`）请用户重新加载扩展，或按需用 `background` 参数启用 `debugger`。切回 `visible` 移除调试权限，`off` 关闭截图权限。每次变更后需重新加载扩展。
 

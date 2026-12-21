@@ -140,7 +140,7 @@ async function run(req, api, start, deadline) {
     if (!siteAccess) return failure(id, 'PERMISSION_DENIED');
     if (action === 'tabs') return success(id, { tabs: (await api.tabs.query({})).map(describe).filter(Boolean) });
     if (action === 'open') {
-      const created = await api.tabs.create({ url: params.url, active: false });
+      const created = await api.tabs.create({ url: params.url, active: params.active === true });
       return success(id, { tab: created.id });
     }
     const current = await api.tabs.get(tab).catch(() => null);
@@ -158,6 +158,11 @@ async function run(req, api, start, deadline) {
     } else {
       if (!publicUrl(current.url)) return failure(id, 'RESTRICTED_PAGE');
       if (Date.now() >= deadline) break;
+      if (action === 'activate') {
+        const selected = current.active ? current : await api.tabs.update(tab, { active: true });
+        if (selected?.id !== tab || selected.active !== true) return failure(id, 'OUTCOME_UNKNOWN');
+        return success(id, { tab, active: true });
+      }
       if (action === 'reload') {
         await api.tabs.reload(tab);
         return success(id, { tab, requested: action });

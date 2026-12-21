@@ -93,7 +93,7 @@ test('stable v1 error codes round-trip and only writes map a lost reply to an un
   for (const action of ['doctor', 'status', 'tabs', 'find', 'read', 'snapshot', 'diff', 'wait', 'screenshot']) {
     assert.equal(lostReply({ ...req, action }, 'TIMEOUT').error.code, 'TIMEOUT', action);
   }
-  for (const action of ['open', 'fill', 'select', 'check', 'uncheck', 'press', 'hover', 'click', 'scroll',
+  for (const action of ['open', 'activate', 'fill', 'select', 'check', 'uncheck', 'press', 'hover', 'click', 'scroll',
     'run', 'back', 'reload', 'close']) {
     assert.equal(lostReply({ ...req, action }, 'TIMEOUT').error.code, 'OUTCOME_UNKNOWN', action);
   }
@@ -178,6 +178,7 @@ test('page request schemas require explicit targets, bounded waits and safe open
     ['scroll', { ref }, { left: 0, top: -2.5 }],
     ['hover', { ref }, { dispatched: true }],
     ...['Enter', 'Escape', 'ArrowUp', 'ArrowDown'].map(key => ['press', { ref, key }, { dispatched: true }]),
+    ['activate', {}, { active: true }],
     ['back', {}, { requested: 'back' }],
     ['reload', {}, { requested: 'reload' }],
     ['close', {}, { closed: true }],
@@ -226,6 +227,14 @@ test('page request schemas require explicit targets, bounded waits and safe open
   }
   const open = url => ({ ...req, action: 'open', params: { url } });
   assert.ok(validRequest(open('https://example.org/?q=中文#test')));
+  const foreground = { ...req, action: 'open', params: { url: 'https://example.org/', active: true } };
+  assert.ok(validRequest(foreground));
+  assert.ok(!validRequest({ ...foreground, tab: 1 }));
+  assert.ok(!validRequest({ ...foreground, params: { url: 'chrome://settings', active: true } }));
+  for (const active of [false, 1, 'true', null]) {
+    assert.ok(!validRequest({ ...foreground, params: { ...foreground.params, active } }));
+    assert.ok(!validResponse({ v: 1, id: req.id, ok: true, data: { tab: 1, active } }, { ...req, action: 'activate', tab: 1 }));
+  }
   for (const url of [null, 'example.org', 'file:///tmp', 'javascript:void(0)', 'chrome://settings',
     'https://user:pass@host/', 'https://chromewebstore.google.com/', 'https://chrome.google.com/webstore']) {
     assert.ok(!validRequest(open(url)));

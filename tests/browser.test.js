@@ -94,13 +94,16 @@ test('worker wake, browser startup and install events share a single connection'
   assert.equal(ports.length, 2);
 });
 
-test('open preserves the destination, never requests activation and respects site access', async () => {
+test('open preserves the destination, requests activation only explicitly and respects site access', async () => {
   const open = { ...req, action: 'open', params: { url: 'https://example.org/?q=test#first' } };
   const browser = api([]);
   let options;
   browser.tabs.create = async o => { options = o; return { id: 9 }; };
   assert.deepEqual((await handle(open, browser)).data, { tab: 9 });
   assert.deepEqual(options, { url: open.params.url, active: false });
+  open.params.active = true;
+  assert.deepEqual((await handle(open, browser)).data, { tab: 9 });
+  assert.deepEqual(options, open.params);
   assert.equal((await handle(open, api([], false))).error.code, 'PERMISSION_DENIED');
 });
 
@@ -534,6 +537,45 @@ test('run respects the user script toggle, filters forged replies and never retr
   assert.equal((await handle(run, browser)).error.code, 'OUTCOME_UNKNOWN');
   browser.userScripts.execute = async () => new Promise(() => {});
   assert.equal((await handle({ ...run, timeoutMs: 25 }, browser)).error.code, 'OUTCOME_UNKNOWN');
+});
+
+test('activate selects only the checked tab, needs no page script and leaves an active tab alone', async () => {
+  const activate = { ...read, action: 'activate' };
+  const browser = api([]);
+  const current = { id: 1, url: 'https://example.org/', active: false };
+  browser.tabs.get = async () => current;
+  const calls = [];
+  browser.tabs.update = async (id, options) => {
+    calls.push([id, options]);
+    return Object.assign(current, options);
+  };
+  const selected = { tab: 1, active: true };
+  assert.deepEqual((await handle(activate, browser)).data, selected);
+  assert.deepEqual((await handle(activate, browser)).data, selected);
+  assert.deepEqual(calls, [[1, { active: true }]]);
+  assert.equal((await handle({ ...read, action: 'close' }, browser)).error.code, 'ACTIVE_TAB');
+  current.active = false;
+  for (const result of [undefined, current, { id: 2, active: true }]) {
+    browser.tabs.update = async () => result;
+    assert.equal((await handle(activate, browser)).error.code, 'OUTCOME_UNKNOWN');
+  }
+});
+
+test('activate rejects missing, restricted and navigating targets before switching tabs', async () => {
+  const activate = { ...read, action: 'activate' };
+  assert.equal((await handle(activate, api([], false))).error.code, 'PERMISSION_DENIED');
+  const browser = api([]);
+  let updates = 0;
+  browser.tabs.update = async () => { updates++; };
+  const tab = { id: 1, active: false, url: 'https://example.org/' };
+  for (const [target, code] of [
+    [null, 'TAB_GONE'], [{ ...tab, id: 2 }, 'TAB_GONE'], [{ ...tab, incognito: true }, 'RESTRICTED_PAGE'],
+    [{ ...tab, url: 'chrome://settings/' }, 'RESTRICTED_PAGE'], [{ ...tab, pendingUrl: tab.url }, 'BROWSER_ERROR'],
+  ]) {
+    browser.tabs.get = async () => target;
+    assert.equal((await handle(activate, browser)).error.code, code);
+  }
+  assert.equal(updates, 0);
 });
 
 test('reload and verified close target only the checked ID, without page injection', async () => {

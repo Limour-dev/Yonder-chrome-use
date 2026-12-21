@@ -50,6 +50,38 @@ test('real Chrome: doctor checks the running extension and keeps tabs unchanged'
     assert.deepEqual(await cli('tabs'), before);
   });
 
+test('real Chrome: foreground open, activate a visibility-gated page and restore the original tab',
+  { skip: process.env.YCU_TEST_CHROME !== '1' || process.env.YCU_TEST_ACTIVE !== '1' }, async t => {
+    const active = async () => (await cli('tabs')).tabs.filter(p => p.active).map(p => p.tab);
+    const before = await active();
+    assert.equal(before.length, 1, 'Use a single test window with an active HTTP(S) page');
+    const origin = await serve(t, (_, res) => res.end(`<main>等待显示</main><script>
+      function render() {
+        if (!document.hidden) requestAnimationFrame(() => document.querySelector('main').textContent = '已绘制');
+      }
+      document.addEventListener('visibilitychange', render);
+      render();
+    </script>`));
+    const { tab } = await cli('open', origin, '--wait');
+    const created = [tab];
+    try {
+      assert.deepEqual(await active(), before);
+      assert.match((await cli('read', '--tab', tab)).markdown, /等待显示/);
+      const opened = await cli('open', origin, '--active', '--wait');
+      created.push(opened.tab);
+      assert.deepEqual(await active(), [opened.tab]);
+      await cli('wait', '--tab', opened.tab, '--text', '已绘制');
+      assert.deepEqual(await cli('activate', '--tab', tab), { tab, active: true });
+      await cli('wait', '--tab', tab, '--text', '已绘制');
+      assert.deepEqual(await active(), [tab]);
+    } finally {
+      const [selected] = await active();
+      if (created.includes(selected)) await cli('activate', '--tab', before[0]);
+      await Promise.all(created.map(id => cli('close', '--tab', id)));
+    }
+    assert.deepEqual(await active(), before);
+  });
+
 test('real Chrome: open --wait keeps the background tab on timeout; batch isolates readiness and references',
   { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
     const origin = await serve(t, (req, res) => {

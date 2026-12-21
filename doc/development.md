@@ -14,7 +14,7 @@
 
 清单全部完成后，汇报完成情况，不自行扩展范围。
 
-保持零第三方运行时依赖，不引入常驻 HTTP 服务。沿用[回归检查](#回归检查)：不切换前台、不自动重放写操作，引用不得跨文档复用。
+保持零第三方运行时依赖，不引入常驻 HTTP 服务。沿用[回归检查](#回归检查)：默认不切换前台、不自动重放写操作，引用不得跨文档复用。
 
 ### 0.9.1 · 可靠性
 
@@ -67,6 +67,10 @@ O1–O4 回归：`node --test` 通过 62 项；启用隔离 Chrome 后共通过 
 - [ ] **S2 macOS 支持（低优先级）。** 适配当前用户的 Chrome Native Host 注册路径、启动器和本地 IPC，替换仅 Linux 支持的启动锁。在 macOS 验证 `status`、`tabs` 和断连清理，保留 Linux 行为，不引入网络服务。
   - 已适配 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`、绝对路径启动器、103 字节 Socket 路径上限及 Darwin `O_EXLOCK` 启动锁。Linux 保留原启动锁。Linux `node --test` 通过 83 项，跳过 17 项浏览器测试和 1 项 Darwin 锁测试；模拟两平台路径选择和长度边界，隔离 Chrome 159 复核 `status` 和 `doctor`。
   - 待 macOS 实机：运行 `node --test` 验证启动锁、竞争和清理；在独立测试用户中注册并加载扩展，核对 `ycu doctor`、`ycu status`、`ycu tabs` 和实际页面；完整退出 Chrome 后确认 `chrome.sock` 消失、`status` 报 `NOT_CONNECTED`，重开后复查连接。
+
+### 1.1.0 · 前台兜底
+
+- [x] `open --active`、`activate --tab ID` 和按需切回原页。保持默认后台和协议 v1，不增加权限。`node --test` 通过 86 项；另在隔离的 Linux Chrome 159 中通过 16 项，包含页面从隐藏切到可见后才执行 `requestAnimationFrame` 的实测。未启用可选权限的 `run`、后台截图和 Darwin 锁实测跳过。
 
 ## 目录
 
