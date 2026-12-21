@@ -69,6 +69,69 @@ test('real Chrome: run async files in the checked page and return JSON without r
     }
   });
 
+test('real Chrome: check and uncheck respect native state, radio groups, cancellation and stale targets',
+  { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => res.end(`
+      <main>勾选测试
+        <label><input id="box" type="checkbox" aria-checked="true" value="never-print-box">筛选</label>
+        <label><input type="radio" name="order" checked>默认</label>
+        <label><input type="radio" name="order" value="never-print-radio">最新</label>
+        <label><input type="checkbox" disabled>禁用</label>
+        <label><input type="checkbox" aria-readonly="true">只读</label>
+        <label><input type="checkbox" id="partial">部分</label>
+        <div role="checkbox" aria-checked="false" aria-label="自定义"></div>
+        <label><input type="checkbox" onclick="event.preventDefault()">取消</label>
+        <label><input type="checkbox" onchange="setTimeout(() => this.checked = false, 0)">回滚</label>
+        <label><input type="checkbox" onchange="this.replaceWith(this.cloneNode())">替换</label>
+        <button onclick="box.value='never-print-updated'">改值</button>
+        <button onclick="history.pushState({}, '')">同址导航</button>
+        <p id="events"></p>
+      </main><script>
+        partial.indeterminate = true;
+        for (const type of ['click', 'input', 'change']) document.addEventListener(type, e => {
+          if (e.target === box || e.target.type === 'radio') events.textContent += type + Number(e.target.checked);
+        });
+      </script>`));
+    const { tab } = await cli('open', origin);
+    const page = (action, ...args) => cli(action, '--tab', tab, ...args);
+    try {
+      await page('wait', '--text', '勾选测试');
+      const first = await page('snapshot');
+      assert.match(first.markdown, /checkbox "筛选" unchecked check uncheck click/);
+      assert.match(first.markdown, /checkbox "部分" mixed click/);
+      assert.match(first.markdown, /radio "默认" checked check click/);
+      for (const label of ['禁用', '只读', '部分', '自定义']) {
+        await assert.rejects(page('check', ref(first, label)), /UNSUPPORTED_ACTION/);
+      }
+      await assert.rejects(page('uncheck', ref(first, '默认')), /UNSUPPORTED_ACTION/);
+      for (const label of ['取消', '回滚', '替换']) {
+        await assert.rejects(page('check', ref(first, label)), /VALUE_MISMATCH/);
+      }
+      const box = ref(first, '筛选');
+      assert.equal((await page('uncheck', box)).checked, false);
+      assert.equal((await page('check', box)).checked, true);
+      await assert.rejects(page('uncheck', box), /STALE_REF/);
+      assert.equal((await page('check', ref(first, '最新'))).checked, true);
+      const patch = await page('diff');
+      assert.match(patch.markdown, /^\+ @.*checkbox "筛选" checked/m);
+      assert.match(patch.markdown, /^\+ @.*radio "默认" unchecked/m);
+      assert.match(patch.markdown, /^\+ @.*radio "最新" checked/m);
+      const next = await page('snapshot', '-i');
+      await page('check', ref(next, '最新'));
+      await page('check', ref(next, '筛选'));
+      assert.equal((await page('uncheck', ref(next, '筛选'))).checked, false);
+      for (const label of ['改值', '同址导航']) {
+        const snap = await page('snapshot');
+        await page('click', ref(snap, label));
+        await assert.rejects(page('check', ref(snap, '筛选')), /STALE_REF/);
+      }
+      assert.equal((await page('diff')).reset, true);
+      assert.match((await page('read')).markdown, /click1input1change1click1input1change1click0input0change0$/);
+    } finally {
+      await page('close');
+    }
+  });
+
 test('real Chrome: native single-select uses the observed option, checks rollback and never echoes values',
   { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {
     const origin = await serve(t, (req, res) => res.end(`

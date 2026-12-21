@@ -23,8 +23,9 @@
 | P2 | `back`、`reload`、`close`（均需 `--tab ID`） | 导航请求状态或经核实已关闭 |
 | P2 | `run --tab ID FILE [--timeout 15s]` | 等待本地脚本在指定页执行，返回 `result` |
 | P2 | `select --tab ID REF OPTION` | 原生单选下拉框的选项已回读匹配 |
+| P2 | `check --tab ID REF` / `uncheck --tab ID REF` | 选中原生复选框或单选按钮，或取消复选框勾选；回读核实 |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.7.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.8.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
@@ -42,6 +43,7 @@ P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个�
 | `wait` | `{"ready":true}` 或 `{"text":"搜索结果"}` | `condition`（`ready` 或 `text`）、`elapsedMs` |
 | `fill` | `{"ref":"@s7:e1","text":"关键词"}` | `matched: true` |
 | `select` | `{"ref":"@s7:e3","option":"o2"}`，选项编号取自该控件的快照行 | `matched: true` |
+| `check` / `uncheck` | `{"ref":"@s7:e1"}` | `check` 返回 `checked: true`，`uncheck` 返回 `checked: false` |
 | `click` | `{"ref":"@s7:e2"}` | `dispatched: true` |
 | `diff` | `{}` | `snapshotId`、`markdown`、`truncated`、`reset` |
 | `scroll` | `{"direction":"up"}` 或 `{"direction":"down"}` | `before`、`after`（CSS 像素）、`atBoundary`（操作后是否到达指定方向边界） |
@@ -113,7 +115,7 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `STALE_REF` | 重新快照，核实目标后使用新引用 |
 | `STALE_CURSOR` | 核对目标后用 `read --limit` 重新开始，丢弃上一轮拼接结果 |
 | `UNSUPPORTED_ACTION` | 检查快照中列出的可用操作；不猜测相近动作 |
-| `VALUE_MISMATCH` | 输入回读不匹配或控件被替换，先核实再决定下一步 |
+| `VALUE_MISMATCH` | 值或选中状态回读不匹配或控件被替换，先核实再决定下一步 |
 | `TIMEOUT` | 指定条件未按时满足；可先处理无依赖的其他工作 |
 | `OUTCOME_UNKNOWN` | 写操作可能已到页面但响应丢失；先读取实际状态，禁止自动重放 |
 

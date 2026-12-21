@@ -74,6 +74,8 @@ test('page request schemas require explicit targets, bounded waits and safe open
     ['wait', { text: '你好' }, { condition: 'text', elapsedMs: 100 }],
     ['fill', { ref, text: '' }, { matched: true }],
     ['select', { ref, option: 'o2' }, { matched: true }],
+    ['check', { ref }, { checked: true }],
+    ['uncheck', { ref }, { checked: false }],
     ['click', { ref }, { dispatched: true }],
     ['run', { code: 'return await Promise.resolve(1);' }, { result: { values: [null, false, 1, '页'] } }],
   ]) {
@@ -91,7 +93,15 @@ test('page request schemas require explicit targets, bounded waits and safe open
   for (const params of [{}, { ready: false }, { text: ' ' }, { ready: true, text: 'x' }]) {
     assert.ok(!validRequest({ ...wait, params }));
   }
-  assert.ok(!validRequest({ ...wait, action: 'click', params: { ref: 'button' } }));
+  for (const action of ['click', 'check', 'uncheck']) {
+    assert.ok(!validRequest({ ...wait, action, params: { ref: 'button' } }));
+  }
+  for (const action of ['check', 'uncheck']) {
+    const request = { ...wait, action, params: { ref } };
+    for (const checked of [action !== 'check', null, 0, 'false']) {
+      assert.ok(!validResponse({ v: 1, id: req.id, ok: true, data: { tab: 1, checked } }, request));
+    }
+  }
   for (const option of [null, 1, 'o0', 'o01', 'o1000', 'o1\n', '1', '名称']) {
     assert.ok(!validRequest({ ...wait, action: 'select', params: { ref, option } }));
   }

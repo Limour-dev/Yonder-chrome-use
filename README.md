@@ -3,7 +3,7 @@
 
 ## 连接 Chrome（Linux）
 
-支持查看标签页、后台打开网页、读取正文和差异、等待内容、按快照引用填写、选择下拉选项和点击，滚动、返回、刷新、关闭后台页，以及[在页面执行 JS 文件](#在页面执行-js-文件)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
+支持查看标签页、后台打开网页、读取正文和差异、等待内容、按快照引用填写、勾选、选择下拉选项和点击，滚动、返回、刷新、关闭后台页，以及[在页面执行 JS 文件](#在页面执行-js-文件)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
 
 ### 安装到 Codex
 
@@ -41,7 +41,7 @@ CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JS
 
 ## 后台搜索
 
-升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status` 确认扩展版本为 `0.7.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status` 确认扩展版本为 `0.8.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search
@@ -54,6 +54,19 @@ ycu read --tab 42
 ```
 
 `snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。默认处理 HTTP(S) 主文档的普通 DOM。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
+
+## 勾选复选框和单选按钮
+
+先用 `ycu snapshot --tab 42 -i` 查看当前状态和可用动作。例如：
+
+```text
+@s7:e1 checkbox "仅看有货" unchecked check uncheck click
+@s7:e2 radio "按销量排序" checked check click
+```
+
+用 `ycu check --tab 42 @s7:e1` 勾选「仅看有货」，或用 `ycu uncheck --tab 42 @s7:e1` 取消勾选。状态已符合目标时不点击；状态改变后，先取新快照再操作该控件。切换单选项时，对要选中的那一项用 `check`，不用先取消原选项。
+
+这两个命令只操作列出相应动作的原生控件，不处理半选（`mixed`）或自定义控件。成功表示已核实选中状态，筛选或排序结果仍需另行核实。
 
 ## 选择下拉选项
 

@@ -289,6 +289,32 @@ test('select passes only the snapshot reference and option token; a lost reply i
   assert.equal(host.frames.length, 1);
 });
 
+test('check and uncheck confirm the requested state and never replay a lost request', async t => {
+  const { cli, start, socket } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const args = ['--tab', '7', '@s7:e2'];
+  for (const action of ['check', 'uncheck']) {
+    assert.equal((await cli(action, ...args, 'true')).code, 2);
+    const pending = cli(action, ...args);
+    await waitFor(() => host.frames.length === 1);
+    const req = host.frames.shift();
+    assert.equal(req.action, action);
+    assert.deepEqual(req.params, { ref: '@s7:e2' });
+    const checked = action === 'check';
+    host.stdin.write(nativeFrame({ v: 1, id: req.id, ok: true, data: { tab: 7, checked } }));
+    assert.equal((await pending).out.trim(), `已核实：${checked ? '选中' : '未选中'}。`);
+  }
+  const pending = ['check', 'uncheck'].map(action => cli(action, ...args, '--json'));
+  await waitFor(() => host.frames.length === 2);
+  host.stdin.end();
+  for (const result of await Promise.all(pending)) {
+    assert.equal(JSON.parse(result.out).error.code, 'OUTCOME_UNKNOWN');
+  }
+  assert.equal(await host.exited, 0);
+  assert.equal(host.frames.length, 2);
+});
+
 test('lost Native Port after click returns OUTCOME_UNKNOWN without a second request', async t => {
   const { cli, start, socket } = sandbox(t);
   const host = start();

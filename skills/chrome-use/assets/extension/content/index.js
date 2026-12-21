@@ -3,20 +3,20 @@
   const { normalize, visible, text, describe, extract, readingRoot, readChunk, diff } = globalThis.ycuSemantic;
   let refs = new Map();
   let baseline;
-  // A restored history entry can have the very same Element objects.
-  for (const event of ['pagehide', 'popstate', 'hashchange']) {
-    addEventListener(event, () => {
-      refs.clear();
-      baseline = undefined;
-      clearReading();
-    }, true);
+  // Same-document navigations can reuse the URL and the very same nodes.
+  function invalidate() {
+    refs.clear();
+    baseline = undefined;
+    clearReading();
   }
+  for (const event of ['pagehide', 'popstate', 'hashchange']) addEventListener(event, invalidate, true);
+  globalThis.navigation?.addEventListener('currententrychange', invalidate);
 
   function identity(node, { kind, name, flags, actions }) {
     return JSON.stringify([location.href, kind, name, flags, actions, node.id, node.getAttribute('name'), node.type,
       node.href, node.form?.action, node.formAction, node.getAttribute('data-id'),
       node.getAttribute('target'), node.getAttribute('formtarget'), node.getAttribute('formmethod'),
-      node.matches('button') ? node.value : null]);
+      node.matches('button,input:is([type=checkbox],[type=radio])') ? node.value : null]);
   }
 
   function context(node) {
@@ -31,7 +31,7 @@
       const ref = `@${snapshotId}:e${next.size + 1}`;
       const scope = context(node);
       if (!contexts.has(scope)) contexts.set(scope, normalize(text(scope)));
-      next.set(ref, { node, parent: node.parentElement, scope, label: contexts.get(scope),
+      next.set(ref, { node, form: node.form, parent: node.parentElement, scope, label: contexts.get(scope),
         key: identity(node, info), choices: info.choices });
       return ref;
     }
@@ -66,8 +66,6 @@
     clearTimeout(reading?.timer);
     reading = undefined;
   }
-  // pushState/replaceState can change the history entry without popstate.
-  globalThis.navigation?.addEventListener('currententrychange', clearReading);
 
   function read({ limit, cursor, frames }, deadline) {
     let state;
@@ -120,15 +118,31 @@
     return matches() ? { data: { matched: true } } : { error: 'VALUE_MISMATCH' };
   }
 
+  async function setChecked(node, checked) {
+    if (node.checked !== checked) {
+      const { type, name, form, value } = node;
+      // Use one native activation so cancellation and radio groups work normally.
+      node.click();
+      await new Promise(resolve => setTimeout(resolve, 60));
+      if (!node.isConnected || node.ownerDocument !== document || node.type !== type
+        || node.name !== name || node.form !== form || node.value !== value
+        || node.checked !== checked || (type === 'checkbox' && node.indeterminate)) {
+        return { error: 'VALUE_MISMATCH' };
+      }
+    }
+    return { data: { checked } };
+  }
+
   async function perform(action, params, deadline) {
     const saved = refs.get(params.ref);
     if (!saved || !visible(saved.node)) return { error: 'STALE_REF' };
     const { node, scope } = saved;
     const info = describe(node);
     if (!info || identity(node, info) !== saved.key || node.parentElement !== saved.parent
-      || context(node) !== scope || normalize(text(scope)) !== saved.label) return { error: 'STALE_REF' };
+      || node.form !== saved.form || context(node) !== scope || normalize(text(scope)) !== saved.label) return { error: 'STALE_REF' };
     if (!info.actions.includes(action)) return { error: 'UNSUPPORTED_ACTION' };
     if (Date.now() >= deadline) return { error: 'TIMEOUT' };
+    if (action === 'check' || action === 'uncheck') return setChecked(node, action === 'check');
     if (action === 'select') {
       const choice = saved.choices.get(params.option);
       if (!choice) return { error: 'UNSUPPORTED_ACTION' };
@@ -177,6 +191,7 @@
           : !!content?.includes(normalize(params.text));
         return { data: { satisfied } };
       }
+      case 'check': case 'uncheck':
       case 'click': case 'fill': case 'select': return perform(action, params, deadline);
       default: return { error: 'INVALID_REQUEST' };
     }

@@ -109,7 +109,15 @@
     if (disabled) flags.push('disabled');
     if (readonly) flags.push('readonly');
     if (el.type === 'password') flags.push('password');
-    if (el.checked || el.matches('[aria-checked="true"]')) flags.push('checked');
+    if (el.matches('input:is([type=checkbox],[type=radio])')) {
+      // Native activation toggles the live property, not the ARIA attribute.
+      const mixed = el.type === 'checkbox' && el.indeterminate;
+      flags.push(mixed ? 'mixed' : el.checked ? 'checked' : 'unchecked');
+      if (!disabled && !readonly && !mixed) {
+        actions.push('check');
+        if (el.type === 'checkbox') actions.push('uncheck');
+      }
+    } else if (el.matches('[aria-checked="true"]')) flags.push('checked');
     if (el.matches('[aria-selected="true"]')) flags.push('selected');
     if (el.hasAttribute('aria-expanded')) flags.push(el.ariaExpanded === 'true' ? 'expanded' : 'collapsed');
     if (el.matches('textarea,input') && ['textarea', 'text', 'search'].includes(el.type)) {

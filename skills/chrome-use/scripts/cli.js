@@ -78,6 +78,7 @@ function markdown(data, params) {
   if (data.requested) return `已请求${data.requested === 'back' ? '返回' : '刷新'}标签页 ${data.tab}，请核实页面结果。`;
   if (data.closed) return `标签页 ${data.tab} 已关闭。`;
   if (data.condition) return `${data.condition} 已满足 · ${data.elapsedMs} ms`;
+  if (data.checked !== undefined) return `已核实：${data.checked ? '选中' : '未选中'}。`;
   if (data.matched) return params.option ? '已选中并回读匹配。' : '已填写并回读匹配。';
   if (data.dispatched) return '已派发点击，请核实页面结果。';
   if (data.tab !== undefined) return `后台标签页 ${data.tab}`;
@@ -109,7 +110,8 @@ function parse(args, id) {
   if (action === 'snapshot') params.interactive ??= false;
   const keys = action === 'open' ? ['url'] : action === 'fill' ? ['ref', 'text']
     : action === 'select' ? ['ref', 'option']
-    : action === 'click' ? ['ref'] : action === 'scroll' ? ['direction'] : action === 'run' ? ['code'] : [];
+    : ['click', 'check', 'uncheck'].includes(action) ? ['ref']
+    : action === 'scroll' ? ['direction'] : action === 'run' ? ['code'] : [];
   if (keys.length !== rest.length) return;
   for (const [i, key] of keys.entries()) {
     if (Object.hasOwn(params, key)) return;
