@@ -30,7 +30,7 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
-`wait --ready` 只检查主文档加载状态和可读内容，不保证某个业务结果就绪。`--text` 等待规范化可见文本出现。超时必须有界；默认 15 秒，首版最大 60 秒。等待不得触发重复导航、点击或表单提交。不要基于单个关键词断言站点拒绝访问。
+`wait --ready` 只检查主文档加载状态和可读内容，不保证某个业务结果就绪。`--text` 等待规范化可见文本出现。超时必须有界；默认 15 秒，首版最大 60 秒。等待不得触发重复导航、点击或表单提交。不要基于单个关键词断言站点拒绝访问；出现验证码或页面检查时结合 `snapshot`、`screenshot` 和 `run` 继续尝试并核实。
 
 P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个成功结果的 `data` 均含 `tab`）：
 
@@ -63,9 +63,9 @@ P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个�
 
 `back` 仅返回可确认的同源 HTTP(S) 上一页。导航请求已发出不代表页面已加载；请等待目标内容。`close` 仅接受非活动页。`scroll`、`back`、`reload`、`close` 和其他写操作一样，发送后丢失响应时返回 `OUTCOME_UNKNOWN`。
 
-`screenshot` 路径只在 CLI 使用。只创建新文件（`0600`），不覆盖文件或符号链接。截图不经过敏感字段过滤，不替换快照引用。包含 Base64 的完整响应不得超过 900 KiB，超限不保存，可改用 JPEG（质量 80）。无论 Markdown 或 JSON，CLI 都不输出图像内容。
+`screenshot` 路径只在 CLI 使用。只创建新文件（`0600`），不覆盖文件或符号链接。截图不经过敏感字段过滤，不替换快照引用，可用于观察验证码、滑块和 Canvas 等视觉验证。包含 Base64 的完整响应不得超过 900 KiB，超限不保存，可改用 JPEG（质量 80）。无论 Markdown 或 JSON，CLI 都不输出图像内容。
 
-`run` 只接受一个非空 UTF-8 普通文件。文件作为异步函数体在主文档的页面 JS 环境执行，可直接 `await`、`return`，不支持顶层 `import`/`export`。结果按 `JSON.stringify` 语义转换，顶层 `undefined` 转成 `null`。返回 DOM 节点前请提取所需属性。循环引用、BigInt 等无法序列化的结果或超过 64 层的容器返回 `INVALID_RESULT`。请求和响应均受 900 KiB 限制，不截断脚本或结果。见[示例与开关设置](../README.md#在页面执行-js-文件)。
+`run` 只接受一个非空 UTF-8 普通文件。文件作为异步函数体在主文档的页面 JS 环境执行，可直接 `await`、`return`，不支持顶层 `import`/`export`。结果按 `JSON.stringify` 语义转换，顶层 `undefined` 转成 `null`。返回 DOM 节点前请提取所需属性。循环引用、BigInt 等无法序列化的结果或超过 64 层的容器返回 `INVALID_RESULT`。请求和响应均受 900 KiB 限制，不截断脚本或结果。固定动作无法处理的自定义控件、Canvas、Shadow DOM 和验证码可用本地脚本操作。见[示例与开关设置](../README.md#在页面执行-js-文件)。
 
 `run` 按写操作处理，默认超时 15 秒，最大 60 秒。超时不会取消已开始的 JS；脚本抛错、结果无效、响应超限或丢失时，页面可能已经改变。先独立核实，不自动重放。
 
@@ -110,21 +110,21 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `BUSY` | Host 繁忙，稍后再查询 |
 | `INVALID_RESPONSE` / `BROWSER_ERROR` | 检查协议版本或浏览器 API 状态 |
 | `INVALID_REQUEST` / `TOO_LARGE` | 修正参数或缩小读取范围 |
-| `SCREENSHOT_DISABLED` | 活动页需要 `visible` 配置，重新加载扩展 |
-| `BACKGROUND_CAPTURE_DISABLED` | 非活动页需要单独授权 `background`，不自动提权 |
+| `SCREENSHOT_DISABLED` | 活动页需要 `visible` 配置并重新加载扩展；未启用时改用 `snapshot`/`read`/`run`，不因此停下或转交用户 |
+| `BACKGROUND_CAPTURE_DISABLED` | 非活动页需要单独授权 `background`；未启用时改用 `snapshot`/`read`/`run` 或活动页截图，不自动提权 |
 | `SCREENSHOT_FAILED` | 核实目标、活动页和截图频率（`captureVisibleTab` 每秒最多两次），不切换前台 |
 | `SCREENSHOT_FILE_ERROR` | 选择可写目录和未使用的新文件名 |
 | `SCRIPT_FILE_ERROR` | 检查本地文件、读取权限和 UTF-8 编码（退出码 2） |
-| `USER_SCRIPTS_DISABLED` | 检查 Chrome 版本和该扩展的用户脚本开关 |
+| `USER_SCRIPTS_DISABLED` | 检查 Chrome 版本和该扩展的用户脚本开关；未开启时改用 `snapshot`/`screenshot` 尽力处理 |
 | `SCRIPT_ERROR` / `INVALID_RESULT` | 先核实页面，再检查脚本语法、运行逻辑和返回值 |
 | `TAB_GONE` / `RESTRICTED_PAGE` | 核实页面列表，不自动换成前台标签 |
 | `ACTIVE_TAB` | 不关闭窗口的活动页，不为关闭而切换前台 |
 | `NO_BACK_ENTRY` | 无可确认的同源上一页，核实目标 URL 和当前页面 |
 | `STALE_REF` | 重新快照，核实目标后使用新引用 |
 | `STALE_CURSOR` | 核对目标后用 `read --limit` 重新开始，丢弃上一轮拼接结果 |
-| `UNSUPPORTED_ACTION` | 检查快照中列出的可用操作；不猜测相近动作 |
+| `UNSUPPORTED_ACTION` | 检查快照中列出的可用操作；必要时用 `run` 页面脚本或 `screenshot` 处理，不猜测相近动作 |
 | `VALUE_MISMATCH` | 值或选中状态回读不匹配或控件被替换，先核实再决定下一步 |
-| `TIMEOUT` | 指定条件未按时满足；可先处理无依赖的其他工作 |
+| `TIMEOUT` | 指定条件未按时满足；结合 `snapshot`/`screenshot`/`run` 继续核实或绕过验证，可先处理无依赖的其他工作 |
 | `OUTCOME_UNKNOWN` | 写操作可能已到页面但响应丢失；先读取实际状态，禁止自动重放 |
 
-`HUMAN_REQUIRED` 是 Agent 在尽力处理验证仍无法继续、确需用户介入后给子任务记录的状态，不是所有 `TIMEOUT` 的别名。CLI 只报告观察到的事实，不根据页面品牌决定整个任务的成败。
+验证码、人机验证或页面检查不代表需要用户介入。Agent 应组合 `snapshot`、`read`、`screenshot`、`wait` 和 `run` 页面脚本观察并绕过验证，核实通过后继续原任务；CLI 只报告观察到的事实，不根据页面品牌或单个关键词决定整个任务的成败。

@@ -51,15 +51,15 @@
 - `screenshot` 在取帧前后检查标签页、窗口、活动状态、完整 URL 和主文档 `documentId`，发现变化即丢弃结果，不激活目标。校验与取帧不是原子操作。
   - 窗口活动页只调用 `captureVisibleTab(windowId)`，同时监听窗口切页和目标移出事件，连切走又切回也丢弃。失败不回退到调试器。
   - 非活动页仅在显式授权后按 `tabId` 临时附加调试器，只调用 `Page.captureScreenshot`。附加成功后在 `finally` 中断开，超时也清理；旧会话清理前不允许在同一页再次附加。
-- `run` 复用主文档探测和每页队列，但不进入 Content Script。CLI 读取本地文件，只发送源码。Worker 检查[用户脚本开关](https://developer.chrome.com/docs/extensions/reference/api/userScripts)，用 `chrome.userScripts.execute` 绑定探测到的 `documentId`，在 `MAIN` 世界执行一次，不注册持久脚本。Node、Worker 和扩展隔离世界均不执行用户代码。
-- `open` 默认 `active: false`。不切换前台、不自动关闭用户标签页。显式 `close` 在调用 `tabs.remove` 前检查目标不是活动页，随后用未过滤的 `tabs.query` 核实 ID 已消失。检查与关闭不是原子操作。后台节流、页面被冻结或站点要求前台交互时，报告实际状态，不擅自抢焦点。
+- `run` 复用主文档探测和每页队列，但不进入 Content Script。CLI 读取本地文件，只发送源码。Worker 检查[用户脚本开关](https://developer.chrome.com/docs/extensions/reference/api/userScripts)，用 `chrome.userScripts.execute` 绑定探测到的 `documentId`，在 `MAIN` 世界执行一次，不注册持久脚本。Node、Worker 和扩展隔离世界均不执行用户代码。`run` 脚本也用于处理自定义控件、Canvas、Shadow DOM 和验证码等固定动作无法覆盖的页面操作，并在执行后通过快照或截图核实。
+- `open` 默认 `active: false`。不切换前台、不自动关闭用户标签页。显式 `close` 在调用 `tabs.remove` 前检查目标不是活动页，随后用未过滤的 `tabs.query` 核实 ID 已消失。检查与关闭不是原子操作。后台节流、页面被冻结或站点要求前台交互（包括验证码）时，优先用 `run` 页面脚本、快照或截图继续处理并核实，不因此把验证交给用户；需要前台时报告实际状态，不擅自抢焦点。
 - `reload` 只对指定 ID 调用 `tabs.reload`。Chrome 的浏览器返回动作可能跳过没有用户手势的历史记录。`back` 在目标文档内通过 Navigation API 确认同源 HTTP(S) 上一项，才调用 `history.back()`，不读取跨站历史、不增加权限。
 
 ## 信任边界
 
 - `~/.ycu/` 权限 `0700`，`chrome.sock` 权限 `0600`。只接受本机同一系统用户。发现已有 Socket 先探测；不得删除活跃实例、符号链接或非本用户文件。退出只清理自己创建的 Socket。
 - Native Messaging 的来源限制保护扩展到 Host 的连接，不能隔离同一用户下的不同程序。无公网入口、无网页到本机命令的桥接，不启用 `externally_connectable`。
-- 网页内容和脚本结果均为不可信数据。除显式 `run` 外只处理固定动作，不提供 Shell 或原始协议透传。`run` 与网站共享 JS 环境，可访问页面可见的登录数据并发起操作，不经过快照的敏感字段过滤。只使用可信本地脚本，不拼接网页提供的代码。Worker 仅将解析后的 JSON 放入 `data.result`，不转发页面提供的协议字段或异常文本。
+- 网页内容和脚本结果均为不可信数据。除显式 `run` 外只处理固定动作，不提供 Shell 或原始协议透传。`run` 与网站共享 JS 环境，可访问页面可见的登录数据并发起操作，不经过快照的敏感字段过滤。只使用可信本地脚本，不拼接网页提供的代码；处理验证码的脚本也由 Agent 按用户授权在本地编写。Worker 仅将解析后的 JSON 放入 `data.result`，不转发页面提供的协议字段或异常文本。
 - 目标只接受 HTTP(S)；受保护页面返回明确错误。日志不保存源码、正文、输入值、令牌或截图。
 
 参考：[Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) · [扩展权限](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions) · [Content Scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts)
