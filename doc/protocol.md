@@ -6,7 +6,7 @@
 
 ## 稳定范围与兼容性
 
-1.1.0 稳定范围是 Linux 上的单用户、单普通 Chrome Profile、Node.js 22+ 及下表全部命令。`run` 和两种截图仍需各自的可选能力。稳定接口包括命令参数、JSON 字段含义、错误码、退出码、截止时间和引用规则，不包括提示文案、Markdown 排版、页面内容或网站的业务结果。产品版本与传输协议版本独立，1.1.0 沿用 `v:1`。
+1.1.0 稳定范围是 Linux 上的单用户、单普通 Chrome Profile、Node.js 22+ 及下表全部命令。活动页截图默认开启，`run` 和后台截图仍需各自的可选能力。稳定接口包括命令参数、JSON 字段含义、错误码、退出码、截止时间和引用规则，不包括提示文案、Markdown 排版、页面内容或网站的业务结果。产品版本与传输协议版本独立，1.1.0 沿用 `v:1`。
 
 - **参数**：标签页 ID 为 0–2147483647 的十进制整数；不接受重复选项、未知字段或没有目标的页面命令。`-i` 等价于 `--interactive`。`--` 后按位置参数处理，例如传入字面量 `--json`。所有命令默认 15 秒，只有 `wait`、`run`、`open --wait`、`batch` 接受 `--timeout`（1–60000 毫秒）。
 - **结果**：JSON 成功为 `{v,id,ok:true,data}`，失败为 `{v,id,ok:false,error:{code,message}}`。诊断和批量查询运行失败仍可含 `data`；已创建页面的等待错误含 `error.tab`。`0` 表示成功，`2` 表示 CLI 参数错误或本地 `SCRIPT_FILE_ERROR`，其他错误为 `1`，包括远端 `INVALID_REQUEST` 和文件超限。CLI 组合输出不可直接当作传输响应。
@@ -42,7 +42,7 @@
 | P2 | `run --tab ID FILE [--timeout 15s]` | 等待本地脚本在指定页执行，返回 `result` |
 | P2 | `select --tab ID REF OPTION` | 原生单选下拉框的选项已回读匹配 |
 | P2 | `check --tab ID REF` / `uncheck --tab ID REF` | 选中原生复选框或单选按钮，或取消复选框勾选；回读核实 |
-| P2 | `screenshot --tab ID FILE` | [显式开启截图权限](../README.md#后台截图)后，保存指定页当前视口，后缀为 `.png`、`.jpg` 或 `.jpeg` |
+| P2 | `screenshot --tab ID FILE` | 保存指定页当前视口，后缀为 `.png`、`.jpg` 或 `.jpeg`。活动页默认可用，[后台截图](../README.md#后台截图)需单独开启 |
 | I1 | `press --tab ID REF KEY` | 派发合成按键；`KEY` 只接受 `Enter`、`Escape`、`ArrowUp`、`ArrowDown` |
 | I2 | `scroll --tab ID --ref REF` | 按引用滚动，返回目标相对视口的位置；与 `up`、`down` 互斥 |
 | I3 | `hover --tab ID REF` | 派发合成悬浮事件；菜单是否出现另查 |
@@ -71,8 +71,8 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 
 `doctor` 不接受 `tab` 或额外参数。CLI 检查 Node.js 22+、注册清单（0600）、与当前 Node、Skill 路径及注册来源一致的启动器（0700）、私有目录和 Socket，再向扩展发 `doctor`（`params:{}`）。扩展只读取当前运行配置和 API 状态，不打开或查询页面，不申请权限、不注入脚本、不截图、不连接调试器。
 
-- 传输层成功 `data` 含 `extensionId`、`extensionVersion` 和四个布尔值 `siteAccess`、`userScripts`、`visibleScreenshot`、`backgroundScreenshot`，探测失败的布尔值为 `null`。可选能力表示开关和 API 可用，实际操作还需全站授权和合适的页面。旧端返回 `INVALID_REQUEST` 时只用新 ID 在原截止时间内查询一次 `status`，可选项记为未知。
-- CLI 的 `data` 为 `{nodeVersion, expectedVersion, extensionVersion, checks}`，版本为字符串，本地或运行扩展版本未知时为 `null`。`checks` 的基础项为 `node`、`registration`、`launcher`、`directory`、`socket`、`connection`、`version`、`siteAccess`，可选项为 `userScripts`、`visibleScreenshot`、`backgroundScreenshot`。值为 `ok`、`error`（基础异常）、`disabled`（可选未启用）或 `unknown`（无法探测）。
+- 传输层成功 `data` 含 `extensionId`、`extensionVersion` 和四个布尔值 `siteAccess`、`userScripts`、`visibleScreenshot`、`backgroundScreenshot`，探测失败的布尔值为 `null`。可选能力表示开关和 API 可用，实际操作还需全站授权和合适的页面。旧端返回 `INVALID_REQUEST` 时只用新 ID 在原截止时间内查询一次 `status`，未返回的能力记为未知。
+- CLI 的 `data` 为 `{nodeVersion, expectedVersion, extensionVersion, checks}`，版本为字符串，本地或运行扩展版本未知时为 `null`。`checks` 的基础项为 `node`、`registration`、`launcher`、`directory`、`socket`、`connection`、`version`、`siteAccess`、`visibleScreenshot`，可选项为 `userScripts`、`backgroundScreenshot`。值为 `ok`、`error`（基础异常）、`disabled`（可选未启用）或 `unknown`（无法探测）。
 - 基础项全部正常退出 `0`，否则退出 `1`，`ok:false`，保留连接错误或给出 CLI 专用 `DOCTOR_FAILED`，仍在 stdout 输出完整报告。可选项不影响退出码。
 
 ### CLI 组合命令
@@ -184,7 +184,7 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `INVALID_REQUEST` | 本地错误按提示修正参数；远端拒绝时先用 `ycu doctor` 核对版本 |
 | `TOO_LARGE` | 缩小读取范围或请求大小 |
 | `DOM_LIMIT` | 单次 DOM 遍历超过 10 万次访问或深度 128；不返回部分结果，改用 `snapshot --scope` 缩小范围 |
-| `SCREENSHOT_DISABLED` | 活动页需要 `visible` 配置并重新加载扩展；未启用时改用 `snapshot`/`read`/`run`，不因此停下或转交用户 |
+| `SCREENSHOT_DISABLED` | 运行中的扩展缺少 `<all_urls>`，用 `ycu doctor` 核对版本与权限，更新并重新加载扩展 |
 | `BACKGROUND_CAPTURE_DISABLED` | 非活动页需要单独授权 `background`；未启用时改用 `snapshot`/`read`/`run` 或活动页截图，不自动提权 |
 | `SCREENSHOT_FAILED` | 核实目标、活动页和截图频率（`captureVisibleTab` 每秒最多两次），截图本身不切换前台，渲染异常时可单独[激活目标](../README.md#前台兜底) |
 | `SCREENSHOT_FILE_ERROR` | 选择可写目录和未使用的新文件名 |

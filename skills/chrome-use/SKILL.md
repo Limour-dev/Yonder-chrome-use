@@ -62,11 +62,11 @@ ycu status
 - 操作结束后可切回原页。先用 `ycu tabs` 核对操作页仍带 `*`、原页仍在且能确认属于同一窗口，再用 `ycu activate --tab 17` 切回实际记录的 ID。多窗口可能有多个 `*`；用户已切走、要求保留目标或无法确认原页时不切回。
 - `tabs` 只列可用的 HTTP(S) 页面。原活动页为 `chrome://` 或空白页时可能没有 `*`，无法记录该页 ID；不要猜测切回目标。
 
-## 后台截图
+## 截图
 
 需要观察当前视口（包括验证码、图形/滑块验证、Canvas、跨源区域或视觉状态）时即可截图，不必等待用户要求。先用 `ycu tabs` 确认目标，等待所需内容出现，再用 `ycu screenshot --tab 42 ./page.png` 保存该页当前视口。使用可信的本地新路径，不覆盖已有文件。截图保留输入内容和跨源子页等原始像素，不自动上传。`TOO_LARGE` 时可改用 `.jpg`。`SCREENSHOT_FAILED` 时先核实页面，截图命令本身不切页；确认是后台渲染问题时按上节处理。
 
-`ycu tabs` 中带 `*` 的页使用 `captureVisibleTab`，失败不改用调试器。`SCREENSHOT_DISABLED` 或 `BACKGROUND_CAPTURE_DISABLED` 时不要因截图权限停下：优先改用 `snapshot`、`read` 或 `run` 页面脚本继续。仅在用户明确同意配置截图权限时，在本 Skill 目录运行 `node scripts/screenshot-permission.js visible`（增加 `<all_urls>`）请用户重新加载扩展，或按需用 `background` 参数启用 `debugger`。切回 `visible` 移除调试权限，`off` 关闭截图权限。每次变更后需重新加载扩展。
+前台截图默认开启。`ycu tabs` 中带 `*` 的页使用 `captureVisibleTab`，失败不改用调试器。`SCREENSHOT_DISABLED` 时用 `ycu doctor` 核对扩展版本和权限。只有后台截图需要额外授权；仅在用户明确同意后，在本 Skill 目录运行 `node scripts/screenshot-permission.js background` 启用 `debugger`，用 `off` 移除。变更后请用户重新加载扩展。
 
 ## 验证码与页面验证
 

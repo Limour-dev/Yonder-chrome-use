@@ -3,7 +3,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { checkDirectory, checkSocket } from './ipc.js';
 import { launcher, launcherText, manifestPath, name } from './installation.js';
 
-const optional = ['userScripts', 'visibleScreenshot', 'backgroundScreenshot'];
+const optional = ['userScripts', 'backgroundScreenshot'];
 const state = value => value == null ? 'unknown' : value ? 'ok' : 'error';
 
 // Inspect only the known installation paths. Never execute a launcher or follow
@@ -70,6 +70,7 @@ export async function doctor(request, send) {
   checks.connection = state(reply.ok);
   checks.version = remote ? state(remote.extensionVersion === expectedVersion) : 'unknown';
   checks.siteAccess = state(remote?.siteAccess);
+  checks.visibleScreenshot = state(remote?.visibleScreenshot);
   const ok = Object.values(checks).every(value => value === 'ok');
   for (const key of optional) checks[key] = remote?.[key] === false ? 'disabled' : state(remote?.[key]);
   const data = { nodeVersion: process.versions.node, expectedVersion, extensionVersion: remote?.extensionVersion ?? null, checks };

@@ -10,7 +10,7 @@ const messages = {
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',
   TOO_LARGE: '消息超过 900 KiB。',
   DOM_LIMIT: 'DOM 遍历次数或深度超限，可用 snapshot --scope 缩小范围。',
-  SCREENSHOT_DISABLED: '活动页截图需要 <all_urls> 权限，请确认 visible 配置并重新加载扩展；未启用时改用 snapshot/read/run。',
+  SCREENSHOT_DISABLED: '当前扩展缺少活动页截图所需的 <all_urls> 权限，请更新并重新加载扩展。',
   BACKGROUND_CAPTURE_DISABLED: '目标不是窗口活动页，未配置后台截图权限；未启用时改用 snapshot/read/run 或活动页截图。',
   SCREENSHOT_FAILED: '截图失败，请检查目标页面、活动页状态和截图频率。',
   SCREENSHOT_FILE_ERROR: '无法保存截图，请指定可写目录中不存在的文件。',

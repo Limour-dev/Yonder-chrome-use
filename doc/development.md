@@ -92,7 +92,7 @@ skills/chrome-use/        可独立安装的完整 Skill
     register.js           注册当前用户的 Native Host
     doctor.js             只读安装诊断
     installation.js       注册路径和启动器模板
-    screenshot-permission.js  显式配置截图权限
+    screenshot-permission.js  配置后台截图权限
     host.js               Native Host
     ipc.js                Unix Socket
     protocol.js           消息分帧

@@ -8,8 +8,7 @@
     "userScripts"
   ],
   "host_permissions": [
-    "http://*/*",
-    "https://*/*"
+    "<all_urls>"
   ],
   "incognito": "not_allowed",
   "background": {

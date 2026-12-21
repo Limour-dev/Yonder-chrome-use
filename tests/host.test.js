@@ -320,6 +320,13 @@ test('doctor distinguishes optional capabilities, revoked access, wrong registra
   assert.equal(older.data.checks.version, 'error');
   assert.equal(older.data.checks.connection, 'ok');
   assert.equal(older.data.checks.visibleScreenshot, 'unknown');
+
+  const missingCapture = cli('doctor');
+  await respond(4, { ok: true, data: { ...data, visibleScreenshot: false } });
+  const captureReport = await missingCapture;
+  assert.equal(captureReport.code, 1);
+  assert.match(captureReport.out, /活动页截图：异常/);
+  assert.match(captureReport.out, /后台截图（可选）：未启用/);
 });
 
 test('Host and CLI each replace foreign error copy before emitting JSON or text', async t => {
@@ -660,23 +667,21 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
   }
 });
 
-test('screenshot permission is a reversible, explicit opt-in on an installed skill', t => {
+test('active screenshots work by default and only background capture toggles debugger', t => {
   const { skill } = sandbox(t);
   const manifest = join(skill, 'assets/extension/manifest.json');
   const toggle = mode => spawnSync(process.execPath, [join(skill, 'scripts/screenshot-permission.js'), mode]);
-  assert.equal(toggle('off').status, 0);
   const original = readFileSync(manifest, 'utf8');
   assert.equal(toggle('invalid').status, 2);
   assert.equal(readFileSync(manifest, 'utf8'), original);
   const expected = JSON.parse(original);
   assert.ok(!expected.permissions.includes('debugger'));
-  expected.host_permissions.push('<all_urls>');
-  for (const mode of ['visible', 'background', 'background', 'visible']) {
+  assert.deepEqual(expected.host_permissions, ['<all_urls>']);
+  for (const mode of ['off', 'background', 'background', 'off']) {
     assert.equal(toggle(mode).status, 0);
     const permissions = mode === 'background' ? [...expected.permissions, 'debugger'] : expected.permissions;
     assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')), { ...expected, permissions });
   }
-  assert.equal(toggle('off').status, 0);
   assert.equal(readFileSync(manifest, 'utf8'), original);
 });
 

@@ -5,7 +5,7 @@ import { handle } from '../extension/browser.js';
 import { MAX_BYTES } from '../extension/protocol.js';
 
 const req = { v: 1, id: 'id', action: 'tabs', params: {}, timeoutMs: 500 };
-const origins = ['http://*/*', 'https://*/*'];
+const origins = ['<all_urls>'];
 const api = (tabs, granted = true) => ({
   runtime: { getManifest: () => ({ version: '0.1.0', host_permissions: origins }) },
   permissions: { contains: async query => granted && query.origins === origins },
@@ -44,7 +44,7 @@ test('doctor checks loaded capabilities independently, without opening or inspec
   browser.tabs = { query: assert.fail, captureVisibleTab: assert.fail };
   assert.deepEqual((await handle(probe, browser)).data, {
     extensionId, extensionVersion: '0.1.0', siteAccess: false,
-    userScripts: false, visibleScreenshot: false, backgroundScreenshot: false,
+    userScripts: false, visibleScreenshot: true, backgroundScreenshot: false,
   });
   browser.runtime.getManifest = () => ({ version: '1', host_permissions: ['<all_urls>'] });
   browser.permissions.contains = async () => true;
@@ -409,10 +409,9 @@ test('active screenshot uses only the target window, drops switch races and neve
         removeListener(fn) { if (listeners.get(event) === fn) listeners.delete(event); },
       };
     }
-    if (phase !== 'denied') {
-      const allowed = [...origins, '<all_urls>'];
-      browser.runtime.getManifest = () => ({ host_permissions: allowed });
-      browser.permissions.contains = async query => query.origins === allowed;
+    if (phase === 'denied') {
+      browser.runtime.getManifest = () => ({ host_permissions: ['https://*/*'] });
+      browser.permissions.contains = async () => true;
     }
     let captured;
     browser.tabs.captureVisibleTab = async (...args) => {

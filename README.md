@@ -5,7 +5,7 @@
 
 ## 连接 Chrome（Linux）
 
-支持查看标签页、后台打开网页、[按需激活标签页](#前台兜底)、读取正文和差异、等待内容、按快照引用填写、勾选、选择下拉选项和点击，滚动、返回、刷新、关闭后台页、[后台截图](#后台截图)、[在页面执行 JS 文件](#在页面执行-js-文件)，以及组合这些能力[绕过验证码和页面验证](#验证码与页面验证)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
+支持查看标签页、后台打开网页、[按需激活标签页](#前台兜底)、读取正文和差异、等待内容、按快照引用填写、勾选、选择下拉选项和点击，滚动、返回、刷新、关闭后台页、[截图](#截图)、[在页面执行 JS 文件](#在页面执行-js-文件)，以及组合这些能力[绕过验证码和页面验证](#验证码与页面验证)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
 
 macOS 适配待实机验收。试用步骤与 Linux 相同，注册脚本使用当前用户的 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/`，启动器和 Socket 仍在 `~/.ycu/`。见[平台验收记录](doc/development.md#后续开发清单)。
 
@@ -48,7 +48,7 @@ CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JS
 
 ### 升级到 1.1.0
 
-1. 同步更新整个 Skill，不混用不同版本的 CLI、Host 和扩展。Node 或 Skill 路径、扩展 ID 变化时重新注册。需要截图时按原选择重新配置，更新可能还原默认权限。
+1. 同步更新整个 Skill，不混用不同版本的 CLI、Host 和扩展。Node 或 Skill 路径、扩展 ID 变化时重新注册。更新可能恢复默认清单，需要后台截图时重新启用。
 2. 由用户在 `chrome://extensions` 手动重新加载扩展以重启 Host，确认全站授权。未重载时可能仍显示已连接，但合法命令报 `INVALID_REQUEST` 或截图报 `SCREENSHOT_DISABLED`，先用 `ycu doctor` 核对版本与权限。从 0.1 升级还需确认 `scripting` 权限。
 3. 用 `ycu doctor` 核对基础项，`ycu status` 应显示扩展 `1.1.0`、协议 `v1`。重新列出标签页并获取快照；不要复用升级前的引用或游标。
 
@@ -143,15 +143,9 @@ ycu batch read --tabs 42,57,63 --limit 12000 --json
 
 有页面失败时退出码为 `1`，仍保留其他页的结果。用 `--json` 时逐项检查 `data.results` 中的 `tab` 和 `ok`。总输出限制为 900 KiB；若某页报 `TOO_LARGE`，可单独查询或缩小范围。快照等命令仍会更新对应页的引用，不能跨页复用。
 
-## 后台截图
+## 截图
 
-`screenshot` 只截指定标签页的当前视口，不切换标签页，不滚动拼接。先用 `ycu tabs` 核对目标。带 `*` 的标签页是所在窗口的活动页，即使该窗口未聚焦，也使用 `captureVisibleTab`，不连接调试器。验证码、滑块、图形检查、Canvas 和跨源子页的视觉状态都可用截图观察。建议先配置 `visible` 模式：
-
-```bash
-node "$SKILL_DIR/scripts/screenshot-permission.js" visible
-```
-
-这会在已安装 Skill 的 `assets/extension/manifest.json` 添加 `<all_urls>`，使 Chrome 允许无需点击扩展的活动页截图，不添加 `debugger`。在 `chrome://extensions` 重新加载扩展并确认权限，再执行：
+前台截图默认开启，无需运行权限脚本。先用 `ycu tabs` 核对目标，带 `*` 的标签页是所在窗口的活动页，即使窗口未聚焦也能截图。扩展默认声明 `<all_urls>`，直接调用 Chrome 的 `captureVisibleTab`，不连接调试器。`screenshot` 只截指定页的当前视口，不切换标签页，不滚动拼接。
 
 ```bash
 ycu tabs
@@ -159,11 +153,17 @@ ycu wait --tab 42 --ready
 ycu screenshot --tab 42 ./page.png
 ```
 
-非活动页（例如 `ycu open` 新开的后台页）不能用 `captureVisibleTab`。只有确需截取这类页面时，才将上面脚本的参数改为 `background` 并重新加载扩展。该模式额外申请 `debugger` 权限，可调试网页，截图时 Chrome 可能显示调试提示。活动页仍只用 `captureVisibleTab`，失败不转用调试器。切回 `visible` 可移除调试权限。
-
 截图包含输入内容和跨源子页等原始画面，不经过正文过滤。只在本地新建权限为 `0600` 的文件，不覆盖已有文件。`--json` 返回 `tab`、`path`、`format` 和 `bytes`，不打印图片。若 PNG 超过消息上限（`TOO_LARGE`），可改用 `./page.jpg` 或 `./page.jpeg`。
 
-关闭截图权限用同一脚本的 `off` 参数，然后重新加载扩展。更新 Skill 可能恢复默认清单。其他命令不需要这项权限。
+### 后台截图
+
+非活动页（例如 `ycu open` 新开的后台页）需要额外的 `debugger` 权限。仅在需要后台截图时运行：
+
+```bash
+node "$SKILL_DIR/scripts/screenshot-permission.js" background
+```
+
+在 `chrome://extensions` 重新加载扩展后生效。该权限允许调试网页，截图时 Chrome 可能显示调试提示。将参数改为 `off` 并重新加载扩展即可移除调试权限，不影响前台截图。
 
 ## 勾选复选框和单选按钮
 
