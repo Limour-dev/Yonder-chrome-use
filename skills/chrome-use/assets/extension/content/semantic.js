@@ -277,8 +277,18 @@
     };
   }
 
+  // Compact only the interactive listing. Keep full names for matching, identity and diff.
+  function shortName(value) {
+    if (value.length <= 80) return value;
+    let end = 0;
+    for (let i = 0; i < 80 && end < value.length; i++) end += value.codePointAt(end) > 0xffff ? 2 : 1;
+    return end < value.length ? value.slice(0, end) + '…' : value;
+  }
+
   function extract(dom, root, { register, interactive, paged, frames, controls, findText } = {}) {
     const wantedName = normalize(controls?.name);
+    const compact = interactive && !controls;
+    let previousLink;
     const filter = findText && contextFilter(findText, emit);
     let satisfied = false;
     const lines = [];
@@ -336,7 +346,11 @@
         if (register) {
           flush();
           const ref = register(node, info);
-          emit([ref, info.kind, JSON.stringify(escape(info.name)), ...info.flags, ...info.actions].join(' '));
+          const name = compact ? shortName(info.name) : info.name;
+          const link = compact && info.kind === 'link' && node.matches('a[href]') ? node.href : null;
+          const sameLink = link && link === previousLink ? ['same-url'] : [];
+          previousLink = link;
+          emit([ref, info.kind, JSON.stringify(escape(name)), ...sameLink, ...info.flags, ...info.actions].join(' '));
         } else if (!node.matches(fields)) pending += ` ${info.name} `;
         return;
       }

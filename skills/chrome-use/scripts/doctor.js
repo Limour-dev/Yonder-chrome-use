@@ -28,6 +28,23 @@ function inspect(check) {
   try { return state(check()); } catch { return 'error'; }
 }
 
+function localVersion() {
+  try {
+    const path = new URL('../assets/extension/manifest.json', import.meta.url);
+    const { version } = JSON.parse(readFileSync(path, 'utf8'));
+    if (typeof version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(version)) return version;
+  } catch { /* Still report the running version. */ }
+  return null;
+}
+
+export function versionStatus(running) {
+  const local = localVersion();
+  if (!running) return '无法核对版本，请运行 ycu doctor。';
+  if (!local) return `扩展 ${running}（本地版本未知，请运行 ycu doctor）`;
+  if (running === local) return `扩展 ${running}（与本地版本一致）`;
+  return `版本不匹配：扩展 ${running}，本地 ${local}。请同步更新整个 Skill，在 chrome://extensions 重新加载扩展后运行 ycu doctor。`;
+}
+
 export async function doctor(request, send) {
   const origin = registration();
   const directory = inspect(() => checkDirectory());
@@ -42,13 +59,7 @@ export async function doctor(request, send) {
     directory,
     socket: directory === 'ok' ? inspect(() => !!checkSocket()) : 'unknown',
   };
-  let expectedVersion = null;
-  try {
-    const path = new URL('../assets/extension/manifest.json', import.meta.url);
-    const { version } = JSON.parse(readFileSync(path, 'utf8'));
-    if (typeof version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(version)) expectedVersion = version;
-  } catch { /* Still report the running version. */ }
-
+  const expectedVersion = localVersion();
   let reply = await send(request);
   // Older v1 peers know status but not doctor. Keep the original deadline.
   if (reply.error?.code === 'INVALID_REQUEST') {

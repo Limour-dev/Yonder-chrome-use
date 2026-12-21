@@ -129,6 +129,40 @@ test('large snapshots reuse styles and shared labels only within one observation
   assert.match(call('snapshot').data.markdown, /button "确认"/);
 });
 
+test('interactive snapshots shorten presentation only and mark adjacent links by full URL', () => {
+  const { document, call, find, read } = documentWith('');
+  const body = document.body = framed().contentDocument.body;
+  body.closest = () => null;
+  const prefix = '文'.repeat(79) + '🦊';
+  function link(name, href) {
+    const node = {
+      ...framed(name).contentDocument.body, localName: 'a', ownerDocument: document, parentElement: body,
+      isConnected: true, closest: () => null, getClientRects: () => [{}], hasAttribute: () => false,
+      matches: selector => selector === 'a[href]', href, protocol: 'https:', click: assert.fail,
+    };
+    body.childNodes.push(node);
+    return node;
+  }
+  const url = 'https://example.org/?id=secret';
+  link(prefix, url);
+  const second = link(prefix + '摘要', url);
+  link(prefix + '摘要', url + '2');
+  const { markdown, snapshotId, truncated } = call('snapshot', { interactive: true }).data;
+  assert.equal(truncated, false);
+  assert.equal(markdown, [
+    `@${snapshotId}:e1 link "${prefix}" click press hover`,
+    `@${snapshotId}:e2 link "${prefix}…" same-url click press hover`,
+    `@${snapshotId}:e3 link "${prefix}…" click press hover`,
+  ].join('\n'));
+  second.childNodes[0].data = prefix + '改动';
+  assert.equal(call('click', { ref: `@${snapshotId}:e2` }).error, 'STALE_REF');
+  assert.match(read().data.markdown, /改动/);
+  assert.match(find({ name: prefix + '改动', exact: true }).markdown, /改动/);
+  assert.match(call('snapshot').data.markdown, /改动/);
+  second.childNodes[0].data = prefix + '再次变更';
+  assert.match(call('diff').data.markdown, /改动.*再次变更/s);
+});
+
 test('depth failures preserve the last complete snapshot and cursor, never a negative wait or match', () => {
   const { document, call, read } = documentWith('前文正文');
   document.readyState = 'complete';

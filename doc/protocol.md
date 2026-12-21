@@ -17,7 +17,8 @@
 
 | 阶段 | 命令 | 成功结果 |
 | --- | --- | --- |
-| P0 | `status` | 扩展往返握手，协议版本和扩展版本；不只检查 Socket 文件 |
+| CLI | `help`、`--help` 或 `-h` | 离线查看用法；加 `--json` 时帮助文本在 `data.markdown` |
+| P0 | `status` | 扩展往返握手，协议版本和扩展版本；Markdown 同时核对本地版本 |
 | D1 | `doctor` | 只读检查本地配置和已连接扩展的能力，断连时保留本地报告 |
 | P0 | `tabs` | 可操作的 HTTP(S) 标签页 ID、标题、脱敏 URL、是否前台 |
 | P1 | `open URL [--active]` | 新页的 `tab`，默认后台，不表示页面已加载 |
@@ -47,6 +48,8 @@
 | I3 | `hover --tab ID REF` | 派发合成悬浮事件；菜单是否出现另查 |
 
 P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"1.1.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+
+版本不匹配不改变 `status` 的握手结果、退出码和 JSON 结构。Markdown 会列出运行版本、本地版本和重载方法；脚本用 `doctor --json` 的 `data.checks.version` 判断。`tabs` 的结果中没有 `active: true` 时，Markdown 提示当前无可用的 HTTP(S) 活动页。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
@@ -133,7 +136,7 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 
 ## 请求和响应
 
-除上述组合命令和诊断兼容查询外，一次 CLI 调用使用一条短连接，发送一个请求并读取一个终态响应。请求 ID 全局唯一，响应原样返回 `v` 和 `id`。`status`、`doctor`、`tabs`、`open` 禁止传 `tab`，其他请求必须传。参数和返回数据按命令校验，拒绝未知命令、版本和无效类型。
+除本地帮助、组合命令、诊断兼容查询和下述版本核对外，一次 CLI 调用使用一条短连接，发送一个请求并读取一个终态响应。请求 ID 全局唯一，响应原样返回 `v` 和 `id`。`status`、`doctor`、`tabs`、`open` 禁止传 `tab`，其他请求必须传。参数和返回数据按命令校验，拒绝未知命令、版本和无效类型。
 
 ```json
 {"v":1,"id":"r1","action":"snapshot","tab":42,"params":{"interactive":true},"timeoutMs":15000}
@@ -154,6 +157,8 @@ P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响�
 示例 ID 为缩写。CLI 在连接失败时也产生相同格式的错误。退出码：`0` 命令成功，`2` CLI 参数或脚本文件错误，`1` 其他错误。调用方按 `error.code` 分支，不解析中文描述。
 
 在传输协议中，错误响应的 `error` 严格包含 `code` 和 `message` 两个字符串。Host 和 CLI 只接受已知错误码，按各自版本的错误码表重新生成提示，不比较或透传收到的文案。未知码或畸形响应按 `INVALID_RESPONSE` 处理；已发出的写操作无法确认结果时仍用 `OUTCOME_UNKNOWN`。
+
+CLI 本地 `INVALID_REQUEST` 会指出缺少的参数、冲突或命令用法。通过本地校验后收到 `INVALID_REQUEST` 时，CLI 在原截止时间内最多花 1 秒用新 ID 查询一次 `status`，为原错误补充版本信息。整批共用一次查询，不重放原操作；`status`、`doctor` 不触发此额外查询。探测失败不覆盖原错误码。
 
 ## 两段传输
 
@@ -176,7 +181,8 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `PERMISSION_DENIED` | 检查扩展的全站访问权限 |
 | `BUSY` | Host 繁忙，稍后再查询 |
 | `INVALID_RESPONSE` / `BROWSER_ERROR` | 检查协议版本或浏览器 API 状态 |
-| `INVALID_REQUEST` / `TOO_LARGE` | 修正参数或缩小读取范围 |
+| `INVALID_REQUEST` | 本地错误按提示修正参数；远端拒绝时先用 `ycu doctor` 核对版本 |
+| `TOO_LARGE` | 缩小读取范围或请求大小 |
 | `DOM_LIMIT` | 单次 DOM 遍历超过 10 万次访问或深度 128；不返回部分结果，改用 `snapshot --scope` 缩小范围 |
 | `SCREENSHOT_DISABLED` | 活动页需要 `visible` 配置并重新加载扩展；未启用时改用 `snapshot`/`read`/`run`，不因此停下或转交用户 |
 | `BACKGROUND_CAPTURE_DISABLED` | 非活动页需要单独授权 `background`；未启用时改用 `snapshot`/`read`/`run` 或活动页截图，不自动提权 |

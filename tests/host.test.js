@@ -158,6 +158,60 @@ test('CLI errors return one JSON object, correct exit code and no implicit launc
   assert.equal(existsSync(directory), false);
 });
 
+test('help and specific usage errors are local and never include supplied values', async t => {
+  const { cli, directory } = sandbox(t);
+  const help = await cli('--help');
+  assert.equal(help.code, 0);
+  assert.match(help.out, /ycu status.*ycu read.*--cursor/s);
+  assert.deepEqual(await cli('help'), help);
+  assert.equal(JSON.parse((await cli('help', '--json')).out).data.markdown, help.out.trim());
+  for (const [args, message] of [
+    [['read', '--tab', '7', '--cursor', 'secret', '--limit', '10'], /--cursor.*不能.*--limit/],
+    [['read', '--tab', '7', '--frames', '--cursor', 'secret'], /--cursor.*--frames/],
+    [['find', '--name', 'secret'], /缺少 --tab/],
+    [['find', '--tab', '7', '--name'], /--name 缺少/],
+    [['find', '--tab', '7', '--exact'], /--exact 缺少 --name/],
+    [['wait', '--tab', '7', '--text', 'secret', '--ready'], /冲突.*--text.*--ready/],
+    [['press', '--tab', '7', '@s7:e1'], /缺少位置参数 KEY/],
+    [['tabs', '--secret'], /未知选项/],
+  ]) {
+    const result = await cli('--json', ...args);
+    assert.equal(result.code, 2);
+    assert.equal(result.err, '');
+    assert.doesNotMatch(result.out, /secret/);
+    assert.match(JSON.parse(result.out).error.message, message);
+  }
+  assert.equal(existsSync(directory), false);
+});
+
+test('status compares the bundled manifest and tabs explains a missing active page', async t => {
+  const { cli, socket, skill, start } = sandbox(t);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const manifest = join(skill, 'assets/extension/manifest.json');
+  const { version } = JSON.parse(readFileSync(manifest));
+  async function render(action, data) {
+    const result = cli(action);
+    await waitFor(() => host.frames.length === 1);
+    const req = host.frames.shift();
+    assert.equal(req.action, action);
+    host.stdin.write(nativeFrame({ v: 1, id: req.id, ok: true, data }));
+    const { code, out } = await result;
+    assert.equal(code, 0);
+    return out;
+  }
+  const current = { extensionVersion: version, siteAccess: true };
+  assert.match(await render('status', current), /版本一致/);
+  const old = await render('status', { extensionVersion: '1.0.0', siteAccess: false });
+  assert.match(old, /版本不匹配.*1\.0\.0.*重新加载.*未授权/);
+  assert.ok(old.includes(`本地 ${version}`));
+  unlinkSync(manifest);
+  assert.match(await render('status', current), /本地版本未知/);
+  const tab = { tab: 8, active: false, title: '后台', url: 'https://example.org/' };
+  assert.match(await render('tabs', { tabs: [tab] }), /^- 8 .*\n.*无可用的 HTTP\(S\) 活动页/);
+  assert.match(await render('tabs', { tabs: [] }), /没有可用.*\n.*活动页/);
+});
+
 test('stable CLI v1 preserves literal values, timeout bounds, JSON fields and exit codes', async t => {
   const { start, socket, cli } = sandbox(t);
   const host = start();
@@ -180,14 +234,25 @@ test('stable CLI v1 preserves literal values, timeout bounds, JSON fields and ex
   const wait = host.frames[1];
   assert.equal(wait.timeoutMs, 60000);
   host.stdin.write(nativeFrame({ v: 1, id: wait.id, ok: false, error: { code: 'INVALID_REQUEST', message: '' } }));
-  assert.equal((await waiting).code, 1); // A remote rejection is not a CLI usage error.
+  await waitFor(() => host.frames.length === 3);
+  const probe = host.frames[2];
+  assert.equal(probe.action, 'status');
+  assert.notEqual(probe.id, wait.id);
+  assert.ok(probe.timeoutMs <= 1000 && probe.deadlineMs <= wait.deadlineMs);
+  host.stdin.write(nativeFrame({ v: 1, id: probe.id, ok: true, data: { extensionVersion: '1.0.0', siteAccess: true } }));
+  const rejected = await waiting;
+  assert.equal(rejected.code, 1); // A remote rejection is not a CLI usage error.
+  const failure = JSON.parse(rejected.out);
+  assert.equal(failure.id, wait.id);
+  assert.equal(failure.error.code, 'INVALID_REQUEST');
+  assert.match(failure.error.message, /版本不匹配.*1\.0\.0.*重新加载.*ycu doctor/);
   for (const args of [['tabs', '--timeout', '1s'], ['read', '--tab', '2147483648'],
     ['wait', '--tab', '0', '--ready', '--timeout', '60001ms']]) {
     const invalid = await cli('--json', ...args);
     assert.equal(invalid.code, 2);
     assert.equal(JSON.parse(invalid.out).error.code, 'INVALID_REQUEST');
   }
-  assert.equal(host.frames.length, 2);
+  assert.equal(host.frames.length, 3);
 });
 
 test('doctor preserves local findings offline, never repairs or executes files', async t => {

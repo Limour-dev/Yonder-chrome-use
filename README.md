@@ -40,7 +40,7 @@ ycu status
 ycu tabs
 ```
 
-CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JSON 响应。`status` 显示连接和全站授权状态。`tabs` 中 `*` 表示所在窗口的活动页。`NOT_CONNECTED` 表示未连接，`PERMISSION_DENIED` 表示缺少全站授权。CLI 不启动浏览器，默认不切换标签页。
+CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JSON 响应。`ycu help` 或 `ycu --help` 可离线查看用法。`status` 显示连接、运行扩展与本地版本是否一致、全站授权状态。`tabs` 中 `*` 表示所在窗口的活动页；没有可用的 HTTP(S) 活动页时会提示无法记录切回目标。`NOT_CONNECTED` 表示未连接，`PERMISSION_DENIED` 表示缺少全站授权。CLI 不启动浏览器，默认不切换标签页。
 
 连接异常或升级后，运行 `ycu doctor`（机器读取用 `ycu doctor --json`）。它只读检查 Node.js、当前用户的注册文件、启动器、Socket、扩展版本和授权；断连时仍输出本地结果。基础项异常时退出 `1`。可选项「未启用」不影响基础操作，「无法探测」不代表已关闭。诊断不启动 Chrome、不修改配置、不读取标签页或实际截图。
 
@@ -49,7 +49,7 @@ CLI 默认输出简洁的 Markdown，只有显式加 `--json` 才返回完整 JS
 ### 升级到 1.1.0
 
 1. 同步更新整个 Skill，不混用不同版本的 CLI、Host 和扩展。Node 或 Skill 路径、扩展 ID 变化时重新注册。需要截图时按原选择重新配置，更新可能还原默认权限。
-2. 在 `chrome://extensions` 重新加载扩展以重启 Host，确认全站授权。从 0.1 升级还需确认 `scripting` 权限。
+2. 由用户在 `chrome://extensions` 手动重新加载扩展以重启 Host，确认全站授权。未重载时可能仍显示已连接，但合法命令报 `INVALID_REQUEST` 或截图报 `SCREENSHOT_DISABLED`，先用 `ycu doctor` 核对版本与权限。从 0.1 升级还需确认 `scripting` 权限。
 3. 用 `ycu doctor` 核对基础项，`ycu status` 应显示扩展 `1.1.0`、协议 `v1`。重新列出标签页并获取快照；不要复用升级前的引用或游标。
 
 [稳定契约](doc/protocol.md#稳定范围与兼容性)覆盖 Linux 版命令和 JSON 接口。Markdown 面向人阅读，自动化按 `--json` 的字段和错误码处理。
@@ -124,8 +124,9 @@ ycu find --tab 42 --role button --name 下一页 --exact
 ycu snapshot --tab 42 --scope '#results' -i
 ```
 
-- `find --text` 返回命中行和前后各 N 行（默认 0，最多 50），合并重叠部分。它与 `wait` 都保留引用和差异基线。`--gone` 检查加载完成后文字是否已不存在，不要求先出现。
+- `find --text` 返回命中行和前后各 N 行（默认 0，最多 50），合并重叠部分。它不输出引用，与 `wait` 一样不替换已有引用或差异基线。`--gone` 检查加载完成后文字是否已不存在，不要求先出现。
 - 查控件时可只给角色或名称。名称默认匹配子串，加 `--exact` 匹配全名。`wait` 等到出现即可；`find` 列出匹配控件，不自动点击。同名项可用 `snapshot --scope` 查看所在区域，去掉 `-i` 可同时看正文。
+- `snapshot -i` 将超过 80 个字符的控件名缩写为前 80 个字符加 `…`，与上一行目标 URL 相同的链接标记 `same-url`，各自保留引用。完整快照、控件查找和交互校验都使用全名。
 - `--url-path` 精确匹配已提交的路径，忽略查询参数和片段。`--stable` 从页面加载完成后开始，等主文档可见文本连续采样不变，不比较输入值和子页。文本变化或换文档后重新计时，不延长超时。每条 `wait` 只等一种条件；要确认结果，另用 `--text` 或 `read` 核实。
 - `truncated: true` 表示只返回了部分内容。`DOM_LIMIT` 表示页面过大或嵌套过深，不能据此断定目标不存在；可改用 `ycu snapshot --tab 42 --scope '#results'` 查看较小区域。延长 `--timeout` 不会提高遍历上限。
 - 范围可用 `#id`、`.class` 或 `main` 等[限定标签](doc/semantic-dom.md#精确观察)，必须唯一且可见。控件查找（包括无匹配）和局部快照替换旧引用，下一次 `diff` 返回完整快照。仅操作最近结果中实际列出的引用。
@@ -230,7 +231,7 @@ ycu run --tab 42 ./verify.js --timeout 30s
 
 正文出现 `[iframe 未读取]` 时，可用 `ycu read --tab 42 --frames` 在原位置展开同源 HTTP(S) 子页。`[iframe 1]` 和 `[/iframe 1]` 标出子页范围，编号不能用于点击或填写。跨源、不可访问或仍在加载的子页保留未读标记。`wait`、快照和交互仍只针对主文档。
 
-长文用 `ycu read --tab 42 --frames --limit 12000` 开始分页。续读只传 `--cursor`，不重复传 `--frames`。
+长文用 `ycu read --tab 42 --frames --limit 12000` 开始分页。续读只传 `--cursor`，不能同时传 `--frames` 或 `--limit`。
 
 ## 分页读取长文
 
