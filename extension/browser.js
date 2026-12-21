@@ -1,4 +1,4 @@
-import { failure, lostReply, MAX_BYTES, publicUrl, validRequest, VERSION } from './protocol.js';
+import { failure, lostReply, MAX_BYTES, publicUrl, validRequest, validResult, VERSION } from './protocol.js';
 
 const queues = new Map();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -16,15 +16,65 @@ function success(id, data) {
     ? failure(id, 'TOO_LARGE') : res;
 }
 
+// Serialized into the page's MAIN world, never evaluated by the worker or Host.
+async function runInPage(url, deadline, limit, script) {
+  if (location.href !== url) return { error: 'BROWSER_ERROR' };
+  if (Date.now() >= deadline) return { error: 'TIMEOUT' };
+  let value;
+  try {
+    value = await script();
+  } catch {
+    return { error: 'SCRIPT_ERROR' };
+  }
+  try {
+    const json = JSON.stringify(value ?? null);
+    if (typeof json !== 'string') return { error: 'INVALID_RESULT' };
+    return json.length > limit ? { error: 'TOO_LARGE' } : { json };
+  } catch {
+    return { error: 'INVALID_RESULT' };
+  }
+}
+
+async function runFile(req, api, target, url, deadline) {
+  try {
+    if (!api.userScripts?.execute) return { error: 'USER_SCRIPTS_DISABLED' };
+    await api.userScripts.getScripts(); // Also checks Chrome's per-extension toggle.
+  } catch {
+    return { error: 'USER_SCRIPTS_DISABLED' };
+  }
+  if (Date.now() >= deadline) return { error: 'TIMEOUT' };
+  const code = `(${runInPage})(${JSON.stringify(url)}, ${deadline}, ${MAX_BYTES}, async () => {\n${req.params.code}\n})`;
+  let reply;
+  try {
+    [reply] = await api.userScripts.execute({ target, world: 'MAIN', js: [{ code }] });
+  } catch {
+    return { error: 'OUTCOME_UNKNOWN' };
+  }
+  // The page controls its JS environment. Never forward its objects or errors as protocol envelopes.
+  if (reply?.documentId !== target.documentIds[0]) return { error: 'OUTCOME_UNKNOWN' };
+  // Chrome may return null for a syntax error; a user-returned null is wrapped as { json: 'null' }.
+  if (reply.error || reply.result === null) return { error: 'SCRIPT_ERROR' };
+  const { json, error } = reply.result ?? {};
+  if (['BROWSER_ERROR', 'TIMEOUT', 'SCRIPT_ERROR', 'INVALID_RESULT', 'TOO_LARGE'].includes(error)) return { error };
+  if (typeof json !== 'string') return { error: 'OUTCOME_UNKNOWN' };
+  if (json.length > MAX_BYTES) return { error: 'TOO_LARGE' };
+  try {
+    const result = JSON.parse(json);
+    if (validResult(result)) return { data: { result } };
+  } catch { /* Invalid page JSON. */ }
+  return { error: 'INVALID_RESULT' };
+}
+
 // Pin both installation and dispatch to the probed main document. executeScript
 // also rechecks Chrome's current host permissions on each call.
 async function pageCommand(req, api, url, deadline) {
   const target = { tabId: req.tab };
-  const stale = req.params.cursor ? 'STALE_CURSOR' : 'STALE_REF';
+  const stale = req.params.cursor ? 'STALE_CURSOR' : req.action === 'run' ? 'BROWSER_ERROR' : 'STALE_REF';
   const execute = options => api.scripting.executeScript({ target, world: 'ISOLATED', ...options });
   const [probe] = await execute({ func: () => ({ url: location.href, installed: typeof globalThis.ycu === 'function' }) });
   if (!probe?.documentId || probe.result?.url !== url) return { error: stale };
   target.documentIds = [probe.documentId];
+  if (req.action === 'run') return runFile(req, api, target, url, deadline);
   if (!probe.result.installed) {
     if (req.params.ref || req.params.cursor) return { error: stale };
     await execute({ files: ['content/semantic.js', 'content/index.js'] });

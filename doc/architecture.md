@@ -13,6 +13,7 @@
                    │ Native Messaging，stdin / stdout
              MV3 Service Worker
                  ├─ chrome.tabs：标签页与导航
+                 ├─ chrome.userScripts：仅 run，按需执行一次页面脚本
                  └─ chrome.scripting：按需注入隔离世界
                           │ executeScript → documentId
                     Content Script → 当前文档的 DOM
@@ -29,7 +30,7 @@
 
 ### MV3 清单
 
-当前[清单](../extension/manifest.json)只申请 `nativeMessaging`、`scripting` 和 HTTP(S) 站点访问，禁止隐身模式。站点权限已允许读取对应标签页的标题和 URL，不申请 `tabs`、`storage`、`cookies` 或 `debugger`。不依赖 `activeTab`，不静态注入所有网站。全站授权本身已能读取大量登录后内容，应把扩展和该系统用户下的程序视为高信任组件。
+当前[清单](../extension/manifest.json)只申请 `nativeMessaging`、`scripting`、`userScripts` 和 HTTP(S) 站点访问，禁止隐身模式。站点权限已允许读取对应标签页的标题和 URL，不申请 `tabs`、`storage`、`cookies` 或 `debugger`。不依赖 `activeTab`，不静态注入所有网站。全站授权本身已能读取大量登录后内容，应把扩展和该系统用户下的程序视为高信任组件。
 
 ## 生命周期与职责
 
@@ -44,6 +45,7 @@
 - 扩展安装、浏览器启动和 Worker 唤醒时走同一个幂等连接入口。扩展调用 `connectNative`，Chrome 启动 Host；不能由 CLI 直接启动一个脱离 Chrome 的 Host。
 - Port 断开后清理挂起请求，采用有上限的退避重连。Worker 可被回收；不依赖其内存永久存在。Host 在 stdin 结束时退出。出现第二个 Profile 时拒绝抢占已有 Socket。
 - 每次访问 DOM 用 `executeScript` 探测主文档，按返回的 `documentId` 在隔离世界按需加载普通脚本并派发固定动作。每次派发由 Chrome 再检查权限。`fill` 和 `click` 要求该文档已持有对应引用；不在新文档恢复或重试。
+- `run` 复用主文档探测和每页队列，但不进入 Content Script。CLI 读取本地文件，只发送源码。Worker 检查[用户脚本开关](https://developer.chrome.com/docs/extensions/reference/api/userScripts)，用 `chrome.userScripts.execute` 绑定探测到的 `documentId`，在 `MAIN` 世界执行一次，不注册持久脚本。Node、Worker 和扩展隔离世界均不执行用户代码。
 - `open` 默认 `active: false`。不切换前台、不自动关闭用户标签页。显式 `close` 在调用 `tabs.remove` 前检查目标不是活动页，随后用未过滤的 `tabs.query` 核实 ID 已消失。检查与关闭不是原子操作。后台节流、页面被冻结或站点要求前台交互时，报告实际状态，不擅自抢焦点。
 - `reload` 只对指定 ID 调用 `tabs.reload`。Chrome 的浏览器返回动作可能跳过没有用户手势的历史记录。`back` 在目标文档内通过 Navigation API 确认同源 HTTP(S) 上一项，才调用 `history.back()`，不读取跨站历史、不增加权限。
 
@@ -51,6 +53,7 @@
 
 - `~/.ycu/` 权限 `0700`，`chrome.sock` 权限 `0600`。只接受本机同一系统用户。发现已有 Socket 先探测；不得删除活跃实例、符号链接或非本用户文件。退出只清理自己创建的 Socket。
 - Native Messaging 的来源限制保护扩展到 Host 的连接，不能隔离同一用户下的不同程序。无公网入口、无网页到本机命令的桥接，不启用 `externally_connectable`。
-- 网页内容是不可信数据。仅处理固定命令，不提供任意 JS、Shell、原始协议透传或 Cookie 导出。导航只接受 HTTP(S)；受保护页面返回明确错误。日志不保存正文、输入值、令牌或截图。
+- 网页内容和脚本结果均为不可信数据。除显式 `run` 外只处理固定动作，不提供 Shell 或原始协议透传。`run` 与网站共享 JS 环境，可访问页面可见的登录数据并发起操作，不经过快照的敏感字段过滤。只使用可信本地脚本，不拼接网页提供的代码。Worker 仅将解析后的 JSON 放入 `data.result`，不转发页面提供的协议字段或异常文本。
+- 目标只接受 HTTP(S)；受保护页面返回明确错误。日志不保存源码、正文、输入值、令牌或截图。
 
 参考：[Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) · [扩展权限](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions) · [Content Scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts)

@@ -53,6 +53,7 @@ Node 和 MV3 Worker 使用 ESM。按需注入的 Content Script 不直接假定�
 - [x] 增加 `diff`、滚动、返回、刷新和关闭。验证差异中无纯编号噪声；无基线时返回完整快照。隔离的 Linux Google Chrome 159 实测滚动到顶和到底、仅属性改变的输入框、旧引用失效、同源返回、刷新后重建基线及关闭测试后台页。
 - [x] `read --limit` 和 `read --cursor` 分页读取长文。在隔离的 Linux Google Chrome 159 中实测超过 14 万个 UTF-16 码元的单段正文，读取中途收起原文仍能完整拼接。验证同一游标重试、跨页拒绝、导航失效及引用保留。单元测试覆盖超时、正文总上限、转义和 emoji 边界。
 - [x] `read --frames` 只读展开同源 HTTP(S) 子页，不增加权限。隔离的 Linux Google Chrome 159 实测嵌套正文、跨源重定向、沙箱、隐藏子页、敏感字段过滤、移除子页后按游标续读及主文档引用保留。
+- [x] `run` 通过 `userScripts.execute` 执行本地 JS 文件。在独立的 Linux Google Chrome 159 Profile 实测严格 CSP 页面中的异步 DOM 修改、页面变量、中文结果、语法错误、异常后未重放和不可序列化结果。
 - [ ] 评估普通页面截图。`captureVisibleTab` 只能捕获窗口当前可见页，不得把前台用户页面误当成目标后台页；未解决目标校验前不提供后台截图。
 - [ ] 如需 macOS 或 Windows 支持，分别验证 Host 注册路径、启动方式和本地 IPC。首版不为未来平台引入网络服务。
 

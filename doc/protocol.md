@@ -21,8 +21,9 @@
 | P2 | `diff --tab ID` | 相对最近快照的语义变化及新快照 ID |
 | P2 | `scroll --tab ID up` 或 `scroll --tab ID down` | 前后滚动位置或已到边界 |
 | P2 | `back`、`reload`、`close`（均需 `--tab ID`） | 导航请求状态或经核实已关闭 |
+| P2 | `run --tab ID FILE [--timeout 15s]` | 等待本地脚本在指定页执行，返回 `result` |
 
-P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.5.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
+P0 的 `status` 和 `tabs` 均使用 `params: {}`，不接受 `tab`。成功响应的 `v` 为协议版本。`status` 的 `data` 为 `{"extensionVersion":"0.6.0","siteAccess":true}`。缺少全站权限时仍可握手，`siteAccess` 为 `false`，`tabs` 返回 `PERMISSION_DENIED`。
 
 `tabs` 的 `data` 为 `{"tabs":[{"tab":42,"title":"首页","url":"https://example.org/","active":true}]}`。`active` 表示该页在所在窗口被选中，不代表窗口有焦点。仅列出有已提交 HTTP(S) URL 的普通标签页，排除 Chrome 应用商店，去掉 URL 中的用户信息、查询参数和片段。标题和路径仍是网页提供的数据。
 
@@ -44,6 +45,7 @@ P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个�
 | `scroll` | `{"direction":"up"}` 或 `{"direction":"down"}` | `before`、`after`（CSS 像素）、`atBoundary`（操作后是否到达指定方向边界） |
 | `back` / `reload` | `{}` | `requested`（`back` 或 `reload`） |
 | `close` | `{}` | `closed: true`（已核实目标 ID 消失） |
+| `run` | `{"code":"return document.title;"}`，仅传源码 | `result`（JSON 值） |
 
 `read` 不带分页参数时保持原请求和响应格式。`--limit` 指定每页上限（整数 2–120000，单位为 UTF-16 码元），与 `--cursor` 互斥。续读继承第一页的上限。`nextCursor` 为 `c` 加 32 位小写十六进制数字时，`truncated: true`，用该游标读取下一页；为 `null` 时停止。停止时 `truncated: false` 表示读完，`true` 表示达到了正文总上限。详见[长文分页](semantic-dom.md#长文分页p2)。
 
@@ -54,6 +56,10 @@ P1、P2 参数与成功响应（除 `open` 外请求均有顶层 `tab`，每个�
 `diff` 的 `reset: true` 表示返回当前快照而非补丁；`reset: false` 时 `markdown` 只包含 `- ` 删除行和 `+ ` 新增行，空串表示无语义变化。两种情况都会替换引用。详见[增量观察](semantic-dom.md)。
 
 `back` 仅返回可确认的同源 HTTP(S) 上一页。导航请求已发出不代表页面已加载；请等待目标内容。`close` 仅接受非活动页。`scroll`、`back`、`reload`、`close` 和其他写操作一样，发送后丢失响应时返回 `OUTCOME_UNKNOWN`。
+
+`run` 只接受一个非空 UTF-8 普通文件。文件作为异步函数体在主文档的页面 JS 环境执行，可直接 `await`、`return`，不支持顶层 `import`/`export`。结果按 `JSON.stringify` 语义转换，顶层 `undefined` 转成 `null`。返回 DOM 节点前请提取所需属性。循环引用、BigInt 等无法序列化的结果或超过 64 层的容器返回 `INVALID_RESULT`。请求和响应均受 900 KiB 限制，不截断脚本或结果。见[示例与开关设置](../README.md#在页面执行-js-文件)。
+
+`run` 按写操作处理，默认超时 15 秒，最大 60 秒。超时不会取消已开始的 JS；脚本抛错、结果无效、响应超限或丢失时，页面可能已经改变。先独立核实，不自动重放。
 
 `--timeout` 接受正整数加 `ms` 或 `s`，例如 `500ms`、`15s`。传入以 `-` 开头的填写内容时用 `ycu fill --tab 42 @s7:e1 -- '-test'`。不要将密码等秘密作为命令行参数传递。
 
@@ -96,6 +102,9 @@ Host 按 `id` 关联调用方，重复 ID 拒绝，迟到响应丢弃。不同�
 | `BUSY` | Host 繁忙，稍后再查询 |
 | `INVALID_RESPONSE` / `BROWSER_ERROR` | 检查协议版本或浏览器 API 状态 |
 | `INVALID_REQUEST` / `TOO_LARGE` | 修正参数或缩小读取范围 |
+| `SCRIPT_FILE_ERROR` | 检查本地文件、读取权限和 UTF-8 编码（退出码 2） |
+| `USER_SCRIPTS_DISABLED` | 检查 Chrome 版本和该扩展的用户脚本开关 |
+| `SCRIPT_ERROR` / `INVALID_RESULT` | 先核实页面，再检查脚本语法、运行逻辑和返回值 |
 | `TAB_GONE` / `RESTRICTED_PAGE` | 核实页面列表，不自动换成前台标签 |
 | `ACTIVE_TAB` | 不关闭窗口的活动页，不为关闭而切换前台 |
 | `NO_BACK_ENTRY` | 无可确认的同源上一页，核实目标 URL 和当前页面 |

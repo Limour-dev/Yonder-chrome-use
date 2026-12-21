@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { parseArgs } from 'node:util';
 import { failure, lostReply, MAX_BYTES, validRequest, validResponse, VERSION } from '../extension/protocol.js';
@@ -40,6 +41,7 @@ function send(request) {
 }
 
 function text(data, params) {
+  if (Object.hasOwn(data, 'result')) return JSON.stringify(data.result);
   if (data.tabs) {
     if (!data.tabs.length) return '没有可用的 HTTP(S) 标签页。';
     return data.tabs.map(({ tab, active, title, url }) =>
@@ -81,7 +83,7 @@ function parse(args, id) {
     req.tab = Number(tab);
   }
   if (timeout !== undefined) {
-    if (action !== 'wait' || !/^\d+(ms|s)$/.test(timeout)) return;
+    if (!['wait', 'run'].includes(action) || !/^\d+(ms|s)$/.test(timeout)) return;
     req.timeoutMs = parseInt(timeout, 10) * (timeout.endsWith('ms') ? 1 : 1000);
   }
   if (params.limit !== undefined) {
@@ -90,13 +92,29 @@ function parse(args, id) {
   }
   if (action === 'snapshot') params.interactive ??= false;
   const keys = action === 'open' ? ['url'] : action === 'fill' ? ['ref', 'text']
-    : action === 'click' ? ['ref'] : action === 'scroll' ? ['direction'] : [];
+    : action === 'click' ? ['ref'] : action === 'scroll' ? ['direction'] : action === 'run' ? ['code'] : [];
   if (keys.length !== rest.length) return;
   for (const [i, key] of keys.entries()) {
     if (Object.hasOwn(params, key)) return;
     params[key] = rest[i];
   }
   return validRequest(req) ? req : undefined;
+}
+
+// Replace the local positional argument with source only after validating the target and options.
+function loadScript(params) {
+  const fd = openSync(params.code, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || !stat.size) return 'SCRIPT_FILE_ERROR';
+    if (stat.size > MAX_BYTES) return 'TOO_LARGE';
+    const bytes = Buffer.alloc(stat.size);
+    if (readSync(fd, bytes) !== bytes.length) return 'SCRIPT_FILE_ERROR';
+    params.code = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    if (!params.code.trim()) return 'SCRIPT_FILE_ERROR';
+  } finally {
+    closeSync(fd);
+  }
 }
 
 const args = process.argv.slice(2);
@@ -106,11 +124,16 @@ if (json) args.splice(flag, 1);
 const id = randomUUID();
 let request;
 try { request = parse(args, id); } catch { /* Never echo invalid arguments. */ }
+let fileError;
+if (request?.action === 'run') {
+  try { fileError = loadScript(request.params); } catch { fileError = 'SCRIPT_FILE_ERROR'; }
+}
 const response = !request ? failure(id, 'INVALID_REQUEST')
+  : fileError ? failure(id, fileError)
   : Buffer.byteLength(JSON.stringify(request)) > MAX_BYTES ? failure(id, 'TOO_LARGE')
   : await send(request);
 
 if (json) console.log(JSON.stringify(response));
 else if (response.ok) console.log(text(response.data, request.params));
 else console.error(`${response.error.code}: ${response.error.message}`);
-process.exitCode = response.ok ? 0 : request ? 1 : 2;
+process.exitCode = response.ok ? 0 : (!request || fileError === 'SCRIPT_FILE_ERROR' ? 2 : 1);

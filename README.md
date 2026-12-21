@@ -3,7 +3,7 @@
 
 ## 连接 Chrome（Linux）
 
-支持查看标签页、后台打开网页、读取正文和差异、等待内容、按快照引用填写和点击，以及滚动、返回、刷新和关闭后台页。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
+支持查看标签页、后台打开网页、读取正文和差异、等待内容、按快照引用填写和点击，滚动、返回、刷新、关闭后台页，以及[在页面执行 JS 文件](#在页面执行-js-文件)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
 
 1. 在 `chrome://extensions` 开启开发者模式，选择「加载已解压的扩展程序」，加载本仓库的 `extension/`。复制扩展 ID，确认站点访问权限为「在所有网站上」。
 2. 在仓库根目录运行 `node native/register.js 扩展ID`，将「扩展ID」替换为上一步复制的 32 个字母。脚本只为当前用户注册 Native Host，不启动 Chrome。
@@ -23,7 +23,7 @@ ln -s "$PWD/src/cli.js" ~/.local/bin/ycu
 
 ## 后台搜索
 
-升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status --json` 确认扩展版本为 `0.5.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
+升级后，在 `chrome://extensions` 重新加载扩展，执行 `ycu status --json` 确认扩展版本为 `0.6.0`。从 0.1 升级时还需确认 `scripting` 权限。以下 URL、标签页 ID 和引用是示例，使用时替换为实际值。
 
 ```bash
 ycu open https://example.org/search --json
@@ -36,6 +36,28 @@ ycu read --tab 42
 ```
 
 `snapshot` 默认包含正文，`-i` 只看控件。每次快照替换旧引用，`read` 和 `wait` 保留引用。点击只表示事件已派发，结果以页面为准。遇到 `OUTCOME_UNKNOWN` 先读取核实，不重放。默认处理 HTTP(S) 主文档的普通 DOM。参见 [命令协议](doc/protocol.md) 和 [Agent 操作指南](skills/chrome-use/SKILL.md)。
+
+## 在页面执行 JS 文件
+
+复杂操作可写成一个本地 UTF-8 文件，例如 `headings.js`：
+
+```js
+await document.fonts.ready;
+const headings = [...document.querySelectorAll('h1, h2')].map(el => el.innerText.trim());
+return { title: document.title, headings };
+```
+
+`run` 需要 Chrome 135+。在 `chrome://extensions` 重新加载扩展，打开 Yonder Chrome 的「详情」→「允许用户脚本」（Chrome 135–137 使用开发者模式）。其他命令不需要这个开关。
+
+```bash
+ycu tabs
+ycu run --tab 42 ./headings.js
+ycu run --tab 42 ./headings.js --timeout 30s --json
+```
+
+两条 `run` 是不同输出方式，选一条执行。脚本在指定页的主文档中运行，能使用 `window`、`document` 和页面定义的变量。文件内容是异步函数体，用 `return` 返回 JSON 可表示的数据，省略时返回 `null`。普通模式直接输出结果的 JSON；`--json` 模式从 `data.result` 取结果。`console.log` 不回传。
+
+只运行已审阅的脚本。脚本与页面共享环境，可用当前登录状态操作，返回值也可能被页面影响。默认等待 15 秒，最多 60 秒；超时不终止已开始的脚本。报错或未收到结果时先核实页面，不自动重跑。
 
 ## 读取同源子页
 
@@ -68,7 +90,7 @@ ycu diff --tab 42 --json
 
 `ycu back --tab 42` 只返回可确认的同源上一页。`ycu reload --tab 42` 请求刷新。导航后用 `wait --text` 和 `read` 核实实际内容。`ycu close --tab 42` 拒绝关闭窗口的活动页，成功表示已核实目标消失。
 
-开发测试：`node --test` 默认只用临时目录和模拟的 Chrome API。已连接**独立测试 Profile** 时，运行 `YCU_TEST_CHROME=1 node --test tests/search.test.js` 实测完整链路。测试仅在回环地址临时提供[搜索页](tests/search.html)和嵌套子页，成功时关闭本次创建的后台标签页。
+开发测试：`node --test` 默认只用临时目录和模拟的 Chrome API。已连接**独立测试 Profile** 时，运行 `YCU_TEST_CHROME=1 node --test tests/search.test.js` 实测浏览器链路。已开启用户脚本时，在命令前再加 `YCU_TEST_RUN=1` 一并测试 `run`。测试仅在回环地址临时提供[搜索页](tests/search.html)和嵌套子页，成功时关闭本次创建的后台标签页。
 
 ## 开启自动开发
 

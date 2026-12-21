@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -36,6 +36,38 @@ async function serve(t, handler) {
   t.after(() => server.close());
   return `http://127.0.0.1:${server.address().port}/`;
 }
+
+test('real Chrome: run async files in the checked page and return JSON without replay',
+  { skip: process.env.YCU_TEST_CHROME !== '1' || process.env.YCU_TEST_RUN !== '1' }, async t => {
+    const origin = await serve(t, (req, res) => {
+      res.setHeader('Content-Security-Policy', "script-src 'nonce-test'");
+      res.end(`<main>执行前</main><script nonce="test">window.count = 0</script>`);
+    });
+    const dir = mkdtempSync('/tmp/ycu-script-');
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const { tab } = await cli('open', origin);
+    const run = code => {
+      const path = `${dir}/操作.js`;
+      writeFileSync(path, code);
+      return cli('run', '--tab', tab, path, '--timeout', '5s');
+    };
+    try {
+      await cli('wait', '--tab', tab, '--text', '执行前');
+      assert.deepEqual(await run(`
+        const main = document.querySelector('main');
+        await new Promise(resolve => setTimeout(resolve, 10));
+        main.textContent = '执行后 🦊';
+        return { count: ++window.count, text: main.textContent }; // done`),
+        { tab, result: { count: 1, text: '执行后 🦊' } });
+      assert.match((await cli('read', '--tab', tab)).markdown, /执行后 🦊/);
+      await assert.rejects(run('window.count++; throw Error("never-print-error");'), /SCRIPT_ERROR/);
+      assert.equal((await run('return window.count;')).result, 2);
+      await assert.rejects(run('return 12n;'), /INVALID_RESULT/);
+      await assert.rejects(run('return (;'), /SCRIPT_ERROR/);
+    } finally {
+      await cli('close', '--tab', tab);
+    }
+  });
 
 // Opt-in only. Use a connected test profile; this creates two background tabs.
 test('real Chrome: background search, paged reads, diff, scrolling, history and verified close', { skip: process.env.YCU_TEST_CHROME !== '1' }, async t => {

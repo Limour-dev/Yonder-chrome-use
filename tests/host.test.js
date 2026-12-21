@@ -190,6 +190,7 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
     ['read', '--tab', '2', '--limit', '1e3'], ['read', '--tab', '2', '--cursor', 'secret'],
     ['read', '--tab', '2', '--frames', '--cursor', 'c' + 'a'.repeat(32)], ['snapshot', '--tab', '2', '--frames'],
     ['read', '--tab', '2', '--limit', '5', '--cursor', 'c' + 'e'.repeat(32)], ['snapshot', '--tab', '2', '--limit', '10'],
+    ['run', '--tab', '7'], ['run', 'secret'], ['run', '--tab', '7', 'secret', '-i'], ['run', '--tab', '7', 'a', 'b'],
     ['scroll', '--tab', '2'], ['scroll', '--tab', '2', 'left'], ['diff', '--tab', '2', '-i'],
     ['click', '--tab', '2', 'button'], ['fill', '--tab', '2', 'secret'], ['open', 'file:///secret']]) {
     const result = await cli(...args, '--json');
@@ -197,6 +198,37 @@ test('CLI rejects ambiguous page arguments before connecting and redacts invalid
     assert.equal(JSON.parse(result.out).error.code, 'INVALID_REQUEST');
     assert.doesNotMatch(result.err + result.out, /secret/);
   }
+});
+
+test('run reads bounded UTF-8 source locally, prints the returned JSON and treats disconnect as a lost write', async t => {
+  const { cli, home, start, socket } = sandbox(t);
+  const path = join(home, 'private 操作.js');
+  const args = ['run', '--tab', '7', path, '--timeout', '3s'];
+  for (const [content, error] of [[null, 'SCRIPT_FILE_ERROR'], ['  ', 'SCRIPT_FILE_ERROR'],
+    [Buffer.from([255]), 'SCRIPT_FILE_ERROR'], ['a'.repeat(900 * 1024 + 1), 'TOO_LARGE'],
+    ['x' + '\n'.repeat(500 * 1024), 'TOO_LARGE']]) {
+    if (content !== null) writeFileSync(path, content);
+    const result = await cli(...args, '--json');
+    assert.equal(JSON.parse(result.out).error.code, error);
+    assert.doesNotMatch(result.err + result.out, /private/);
+  }
+  const code = 'const x = "测试 🦊";\nreturn { x };';
+  writeFileSync(path, code);
+  const host = start();
+  await waitFor(() => existsSync(socket));
+  const pending = cli(...args);
+  await waitFor(() => host.frames.length === 1);
+  const req = host.frames[0];
+  assert.deepEqual(req, { v: 1, id: req.id, action: 'run', tab: 7, params: { code }, timeoutMs: 3000 });
+  const data = { tab: 7, result: { x: '测试 🦊' } };
+  host.stdin.write(nativeFrame({ v: 1, id: req.id, ok: true, data }));
+  assert.deepEqual(await pending, { code: 0, out: '{"x":"测试 🦊"}\n', err: '' });
+  const lost = cli(...args, '--json');
+  await waitFor(() => host.frames.length === 2);
+  host.stdin.end();
+  assert.equal(JSON.parse((await lost).out).error.code, 'OUTCOME_UNKNOWN');
+  assert.equal(await host.exited, 0);
+  assert.equal(host.frames.length, 2);
 });
 
 test('lost Native Port after click returns OUTCOME_UNKNOWN without a second request', async t => {

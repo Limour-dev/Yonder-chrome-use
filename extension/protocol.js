@@ -1,14 +1,18 @@
 // Shared by the MV3 worker, Native Host and CLI. Keep this module browser-safe.
 export const VERSION = 1;
 export const MAX_BYTES = 900 * 1024;
-const writes = ['open', 'fill', 'click', 'scroll', 'back', 'reload', 'close'];
+const writes = ['open', 'run', 'fill', 'click', 'scroll', 'back', 'reload', 'close'];
 
 const messages = {
-  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|snapshot|read|wait|fill|click|diff|scroll|back|reload|close [参数] [--json]',
+  INVALID_REQUEST: '请求格式不正确。用法：ycu status|tabs|open|snapshot|read|wait|run|fill|click|diff|scroll|back|reload|close [参数] [--json]',
   INVALID_RESPONSE: '浏览器返回了无效响应。',
   NOT_CONNECTED: '未连接到扩展，请检查 Chrome、扩展和 Native Host 注册。',
   PERMISSION_DENIED: '请在扩展的站点访问设置中允许所有网站。',
   TOO_LARGE: '消息超过 900 KiB。',
+  SCRIPT_FILE_ERROR: '请提供可读、非空的 UTF-8 脚本文件。',
+  USER_SCRIPTS_DISABLED: '请使用 Chrome 135+，并在扩展详情中开启「允许用户脚本」（138 之前开启开发者模式）。',
+  SCRIPT_ERROR: '脚本编译或执行失败，请先核实页面状态。',
+  INVALID_RESULT: '脚本结果无法以 JSON 返回，请先核实页面状态。',
   TIMEOUT: '请求超时。',
   BUSY: '请求过多，请稍后再试。',
   BROWSER_ERROR: '浏览器操作失败。',
@@ -78,6 +82,7 @@ export function validRequest(req) {
     case 'back': case 'reload': case 'close': return fields(p);
     case 'scroll': return fields(p, 'direction') && ['up', 'down'].includes(p.direction);
     case 'open': return fields(p, 'url') && validUrl(p.url);
+    case 'run': return fields(p, 'code') && typeof p.code === 'string' && !!p.code.trim();
     case 'snapshot': return fields(p, 'interactive') && typeof p.interactive === 'boolean';
     case 'wait': return (fields(p, 'ready') && p.ready === true)
       || (fields(p, 'text') && typeof p.text === 'string' && !!p.text.trim());
@@ -91,6 +96,14 @@ function validTab(tab) {
   return fields(tab, 'tab', 'title', 'url', 'active')
     && tabId(tab.tab) && typeof tab.title === 'string'
     && typeof tab.url === 'string' && publicUrl(tab.url) === tab.url && typeof tab.active === 'boolean';
+}
+
+// Keep user results within the native messaging JSON parser's nesting limit.
+export function validResult(value, depth = 0) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value !== 'object') return Number.isFinite(value);
+  return depth < 64 && (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype)
+    && Object.values(value).every(item => validResult(item, depth + 1));
 }
 
 export function validResponse(res, req) {
@@ -108,6 +121,7 @@ export function validResponse(res, req) {
       && /^\d+(?:\.\d+){0,3}$/.test(data.extensionVersion) && typeof data.siteAccess === 'boolean';
     case 'tabs': return fields(data, 'tabs') && Array.isArray(data.tabs) && data.tabs.every(validTab);
     case 'open': return fields(data, 'tab') && tabId(data.tab);
+    case 'run': return fields(data, 'tab', 'result') && validResult(data.result);
     case 'back': case 'reload': return fields(data, 'tab', 'requested') && data.requested === req.action;
     case 'close': return fields(data, 'tab', 'closed') && data.closed === true;
     case 'scroll': return fields(data, 'tab', 'before', 'after', 'atBoundary')

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { handle } from '../extension/browser.js';
 import { MAX_BYTES } from '../extension/protocol.js';
 
@@ -153,6 +154,56 @@ test('lost renderer reply after click is ambiguous and is never replayed', async
   assert.equal(result.error.code, 'OUTCOME_UNKNOWN');
   assert.doesNotMatch(JSON.stringify(result), /private/);
   assert.equal(count, 1);
+});
+
+const run = { ...read, action: 'run', params: { code: 'return 1;' } };
+
+test('run pins an async script to the main document and keeps results inside data.result', async () => {
+  const browser = pages(assert.fail);
+  const context = { location: { href: 'https://example.org/' }, document: { title: '中文' } };
+  browser.userScripts = {
+    async getScripts() { return []; },
+    async execute({ target, world, js }) {
+      assert.deepEqual(target, { tabId: 1, documentIds: ['doc-1'] });
+      assert.equal(world, 'MAIN');
+      assert.equal(js.length, 1);
+      return [{ documentId: 'doc-1', result: await runInNewContext(js[0].code, context) }];
+    },
+  };
+  const script = code => handle({ ...run, params: { code } }, browser);
+  const result = await script('return { tab: 9, error: "x", title: await Promise.resolve(document.title) }; // end');
+  assert.deepEqual(result.data, { tab: 1, result: { tab: 9, error: 'x', title: '中文' } });
+  assert.deepEqual((await script('void 0;')).data, { tab: 1, result: null });
+  const error = await script('throw Error("private");');
+  assert.equal(error.error.code, 'SCRIPT_ERROR');
+  assert.doesNotMatch(JSON.stringify(error), /private/);
+  assert.equal((await script('const x = {}; x.x = x; return x;')).error.code, 'INVALID_RESULT');
+  assert.equal((await script(`return '页'.repeat(${MAX_BYTES / 3});`)).error.code, 'TOO_LARGE');
+  context.Date = { now: () => Infinity };
+  assert.equal((await script('document.title = "late";')).error.code, 'TIMEOUT');
+  delete context.Date;
+  context.location.href += 'changed';
+  assert.equal((await script('document.title = "wrong";')).error.code, 'BROWSER_ERROR');
+  assert.equal(context.document.title, '中文');
+});
+
+test('run respects the user script toggle, filters forged replies and never retries lost writes', async () => {
+  const browser = pages(assert.fail);
+  assert.equal((await handle(run, browser)).error.code, 'USER_SCRIPTS_DISABLED');
+  let calls = 0;
+  browser.userScripts = {
+    async getScripts() { throw Error(); },
+    async execute() { calls++; throw Error('lost'); },
+  };
+  assert.equal((await handle(run, browser)).error.code, 'USER_SCRIPTS_DISABLED');
+  assert.equal(calls, 0);
+  browser.userScripts.getScripts = async () => [];
+  assert.equal((await handle(run, browser)).error.code, 'OUTCOME_UNKNOWN');
+  assert.equal(calls, 1);
+  browser.userScripts.execute = async () => [{ documentId: 'doc-1', result: { error: 'private', data: { tab: 2 } } }];
+  assert.equal((await handle(run, browser)).error.code, 'OUTCOME_UNKNOWN');
+  browser.userScripts.execute = async () => new Promise(() => {});
+  assert.equal((await handle({ ...run, timeoutMs: 25 }, browser)).error.code, 'OUTCOME_UNKNOWN');
 });
 
 test('reload and verified close target only the checked ID, without page injection', async () => {

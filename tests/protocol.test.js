@@ -74,6 +74,7 @@ test('page request schemas require explicit targets, bounded waits and safe open
     ['wait', { text: '你好' }, { condition: 'text', elapsedMs: 100 }],
     ['fill', { ref, text: '' }, { matched: true }],
     ['click', { ref }, { dispatched: true }],
+    ['run', { code: 'return await Promise.resolve(1);' }, { result: { values: [null, false, 1, '页'] } }],
   ]) {
     const request = { ...req, action, params, tab: 7 };
     assert.ok(validRequest(request));
@@ -95,6 +96,21 @@ test('page request schemas require explicit targets, bounded waits and safe open
   for (const url of [null, 'example.org', 'file:///tmp', 'javascript:void(0)', 'chrome://settings',
     'https://user:pass@host/', 'https://chromewebstore.google.com/', 'https://chrome.google.com/webstore']) {
     assert.ok(!validRequest(open(url)));
+  }
+});
+
+test('run only accepts source code and a bounded JSON result', () => {
+  const run = { ...req, tab: 1, action: 'run', params: { code: 'return null;' } };
+  for (const params of [{}, { path: '/tmp/test.js' }, { code: 3 }, { code: '  ' }]) {
+    assert.ok(!validRequest({ ...run, params }));
+  }
+  const valid = result => validResponse({ v: 1, id: req.id, ok: true, data: { tab: 1, result } }, run);
+  for (const result of [null, false, 0, '', { tab: 2, error: 'anything' }]) assert.ok(valid(result));
+  let deep = null;
+  for (let i = 0; i < 64; i++) deep = [deep];
+  assert.ok(valid(deep));
+  for (const result of [undefined, 1n, [Infinity], { bad: NaN }, [deep]]) {
+    assert.ok(!valid(result));
   }
 });
 
