@@ -2,25 +2,30 @@
 
 [返回索引](README.md) · 先验证真实 Chrome 的通信，再实现页面语义。运行 `node --test` 检查协议、CLI、Host 及模拟的扩展 API。
 
-## 计划目录
+## 目录
 
 ```text
-extension/
-  manifest.json           MV3 权限与入口
-  background.js           Native Port 和重连
-  browser.js              标签页管理、排队、脚本注入和等待
-  protocol.js             共享命令契约和错误码
-  content/
-    semantic.js           DOM 提取与 Markdown 格式化
-    index.js              幂等加载、快照引用与交互
-src/
-  cli.js                  ycu 命令和退出码
-  host.js                 Native Host 与 Unix Socket
-  protocol.js             消息校验与分帧
-native/                   Host 清单模板及注册说明
-skills/chrome-use/        SKILL.md，面向 Yonder 的操作指南
+skills/chrome-use/        可独立安装的完整 Skill
+  SKILL.md                操作指南与首次连接步骤
+  package.json            独立的 Node ESM 作用域
+  assets/extension/       可直接加载的 Chrome MV3 扩展
+    manifest.json         权限与入口
+    background.js         Native Port 和重连
+    browser.js            标签页管理、排队、脚本注入和等待
+    protocol.js           共享命令契约和错误码
+    content/
+      semantic.js         DOM 提取与 Markdown 格式化
+      index.js            幂等加载、快照引用与交互
+  scripts/
+    cli.js                ycu 命令和退出码
+    register.js           注册当前用户的 Native Host
+    host.js               Native Host
+    ipc.js                Unix Socket
+    protocol.js           消息分帧
 tests/                    node:test 与本地测试网页
 ```
+
+仓库根目录的 `extension/`、`src/` 和 `native/register.js` 是兼容旧路径的符号链接。运行时文件只在 Skill 内维护，不能依赖安装目录外的文件。
 
 Node 和 MV3 Worker 使用 ESM。按需注入的 Content Script 不直接假定支持顶层 `import`；无构建方案可用 `executeScript` 按固定顺序注入隔离世界的普通脚本，避免重复初始化。
 

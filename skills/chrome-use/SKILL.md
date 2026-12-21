@@ -1,9 +1,27 @@
 ---
 name: chrome-use
-description: 用 ycu 在已连接的系统 Chrome 中查看标签页、后台打开网页、读取正文、站内检索和核实操作结果。
+description: 当用户需要在本机 Chrome 中查看标签页、后台打开网页、读取正文、站内检索、填写表单或核实操作结果时使用。也可指导首次连接。
+compatibility: Linux、Node.js 22+、Google Chrome 普通 Profile。首次连接需要用户加载随附扩展并注册 Native Host。
+license: 见 LICENSE
 ---
 
 # 操作 Chrome
+
+## 使用随附的 CLI
+
+以本文件所在目录为 Skill 根目录，不是当前工作目录。下文 `ycu` 均指 `node "${SKILL_DIR}/scripts/cli.js"`，将 `SKILL_DIR` 设为该根目录的绝对路径。无需克隆仓库、安装依赖或配置全局命令。先执行：
+
+```bash
+node "${SKILL_DIR}/scripts/cli.js" status --json
+```
+
+已连接时直接操作。若返回 `NOT_CONNECTED`，先请用户确认 Chrome 和扩展已运行；仅在用户要求配置时按以下步骤连接：
+
+1. 提供 `assets/extension/` 的绝对路径，请用户在 `chrome://extensions` 开启开发者模式，选择「加载已解压的扩展程序」并选中该目录。由用户确认站点访问权限并提供扩展 ID。
+2. 经用户同意后，用实际 ID（32 个 a–p 字母）执行 `node "${SKILL_DIR}/scripts/register.js" "$EXTENSION_ID"`，为当前用户注册 Native Host。
+3. 请用户重新加载扩展，再执行 `ycu status --json`。Skill 或 Node 路径、扩展 ID 改变时需重新注册。
+
+## 操作流程
 
 1. 用 `ycu status --json` 确认连接和 `data.siteAccess`。未连接或未授权时记录状态，不启动浏览器或修改权限。
 2. 用 `ycu tabs --json` 核对已有目标，或用 `ycu open 'https://example.org/search' --json` 打开新后台页。记录具体 `data.tab`。不要根据活动页猜目标；不切换前台。

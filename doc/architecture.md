@@ -23,14 +23,14 @@
 
 ## 一次性设置
 
-1. 用户在系统 Chrome 加载 `extension/`，记录扩展 ID，并一次授予 HTTP、HTTPS 全站访问权限。站点访问设置须允许所有网站；Chrome 管理策略和用户后续撤权仍有效。
+1. 用户在系统 Chrome 加载 Skill 内的 `assets/extension/`，记录扩展 ID，并一次授予 HTTP、HTTPS 全站访问权限。站点访问设置须允许所有网站；Chrome 管理策略和用户后续撤权仍有效。
 2. 将 Native Host 清单注册到当前用户的 Chrome 配置目录。Linux Google Chrome 默认位置为 `~/.config/google-chrome/NativeMessagingHosts/com.yonder.chrome.json`。`name` 为 `com.yonder.chrome`，`type` 为 `stdio`，`path` 指向可执行的绝对启动路径，`allowed_origins` 仅含 `chrome-extension://<扩展ID>/`。不使用通配符。扩展 ID 或安装路径改变后需更新清单。
 3. 确保 Chrome 从桌面启动时也能找到 Node。注册时解析 Node 绝对路径，不能依赖交互式 shell 的版本管理器。Host 注册与安装浏览器是两件事。首次注册后重载扩展，检查 `ycu status --json`。
 4. 将 `ycu` 和 Skill 提供给本地 Agent。之后正常使用不需要点击插件。Chrome 未运行时返回 `NOT_CONNECTED`，不代为开启。
 
 ### MV3 清单
 
-当前[清单](../extension/manifest.json)只申请 `nativeMessaging`、`scripting`、`userScripts` 和 HTTP(S) 站点访问，禁止隐身模式。站点权限已允许读取对应标签页的标题和 URL，不申请 `tabs`、`storage`、`cookies` 或 `debugger`。不依赖 `activeTab`，不静态注入所有网站。全站授权本身已能读取大量登录后内容，应把扩展和该系统用户下的程序视为高信任组件。
+当前[清单](../skills/chrome-use/assets/extension/manifest.json)只申请 `nativeMessaging`、`scripting`、`userScripts` 和 HTTP(S) 站点访问，禁止隐身模式。站点权限已允许读取对应标签页的标题和 URL，不申请 `tabs`、`storage`、`cookies` 或 `debugger`。不依赖 `activeTab`，不静态注入所有网站。全站授权本身已能读取大量登录后内容，应把扩展和该系统用户下的程序视为高信任组件。
 
 ## 生命周期与职责
 

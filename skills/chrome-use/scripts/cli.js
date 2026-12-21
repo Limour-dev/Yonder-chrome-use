@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { parseArgs } from 'node:util';
-import { failure, lostReply, MAX_BYTES, validRequest, validResponse, VERSION } from '../extension/protocol.js';
+import { failure, lostReply, MAX_BYTES, validRequest, validResponse, VERSION } from '../assets/extension/protocol.js';
 import { checkDirectory, checkSocket, socketPath } from './ipc.js';
 import { lineDecoder } from './protocol.js';
 

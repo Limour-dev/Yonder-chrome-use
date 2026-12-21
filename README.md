@@ -5,21 +5,39 @@
 
 支持查看标签页、后台打开网页、读取正文和差异、等待内容、按快照引用填写和点击，滚动、返回、刷新、关闭后台页，以及[在页面执行 JS 文件](#在页面执行-js-文件)。需要 Node.js 22+、系统 Google Chrome 和一个普通 Profile。无第三方依赖，不需要安装后台服务。
 
-1. 在 `chrome://extensions` 开启开发者模式，选择「加载已解压的扩展程序」，加载本仓库的 `extension/`。复制扩展 ID，确认站点访问权限为「在所有网站上」。
-2. 在仓库根目录运行 `node native/register.js 扩展ID`，将「扩展ID」替换为上一步复制的 32 个字母。脚本只为当前用户注册 Native Host，不启动 Chrome。
-3. 在 `chrome://extensions` 重新加载扩展。回到仓库运行：
+### 安装到 Codex
+
+在使用 Codex 的项目根目录执行：
 
 ```bash
-./src/cli.js status --json
-./src/cli.js tabs
-# 可选：在已加入 PATH 的目录中创建 ycu 命令
-mkdir -p ~/.local/bin
-ln -s "$PWD/src/cli.js" ~/.local/bin/ycu
+npx -y skills add Limour-dev/Yonder-chrome-use --agent codex -y
+```
+
+这条命令从 [Limour-dev/Yonder-chrome-use](https://github.com/Limour-dev/Yonder-chrome-use) 安装 `chrome-use`。Skill 已包含 Chrome 扩展、CLI 和 Native Host，无需再克隆仓库、安装依赖或配置 PATH。
+
+在同一终端设置安装目录，供下文命令使用：
+
+```bash
+SKILL_DIR="$PWD/.agents/skills/chrome-use"
+```
+
+若安装器输出的路径不同，以实际路径为准。Chrome 会长期使用该目录，请保留它。
+
+### 首次连接
+
+1. 执行 `realpath "$SKILL_DIR/assets/extension"`。在 `chrome://extensions` 开启开发者模式，选择「加载已解压的扩展程序」，加载输出的目录。复制扩展 ID，确认站点访问权限为「在所有网站上」。
+2. 运行 `node "$SKILL_DIR/scripts/register.js" 扩展ID`，将「扩展ID」替换为上一步复制的 32 个字母。脚本只为当前用户注册 Native Host，不启动 Chrome。
+3. 在 `chrome://extensions` 重新加载扩展。以下 `ycu` 是当前 Shell 的简写，也可以直接用 `node "$SKILL_DIR/scripts/cli.js"`：
+
+```bash
+ycu() { node "$SKILL_DIR/scripts/cli.js" "$@"; }
+ycu status --json
+ycu tabs
 ```
 
 `status` 成功表示扩展已实际响应，`data.siteAccess` 表示全站授权。`tabs` 中 `*` 表示所在窗口的活动页；加 `--json` 读取结构化结果。`NOT_CONNECTED` 表示未连接，`PERMISSION_DENIED` 表示缺少全站授权，`tabs: []` 表示当前没有可列出的网页。CLI 不会启动浏览器或切换标签页。
 
-启动器 `~/.ycu/chrome-host` 固定 Node 和仓库的绝对路径。路径或扩展 ID 变化后重新执行步骤 2、3。卸载时先移除扩展，再删除注册脚本打印的清单文件、启动器和自行创建的命令链接。参见[权限与信任边界](doc/architecture.md)。
+启动器 `~/.ycu/chrome-host` 固定 Node 和 Skill 的绝对路径。路径或扩展 ID 变化后重新注册并重载扩展。卸载时先移除扩展，再删除注册脚本打印的清单文件、启动器和 Skill。参见[权限与信任边界](doc/architecture.md)。
 
 ## 后台搜索
 

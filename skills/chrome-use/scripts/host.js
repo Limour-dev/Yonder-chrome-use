@@ -1,5 +1,5 @@
 import { createServer } from 'node:net';
-import { failure, lostReply, validRequest, validResponse } from '../extension/protocol.js';
+import { failure, lostReply, validRequest, validResponse } from '../assets/extension/protocol.js';
 import { listen } from './ipc.js';
 import { lineDecoder, nativeDecoder, nativeFrame } from './protocol.js';
 

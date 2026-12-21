@@ -1,5 +1,5 @@
 import { endianness } from 'node:os';
-import { MAX_BYTES } from '../extension/protocol.js';
+import { MAX_BYTES } from '../assets/extension/protocol.js';
 
 const littleEndian = endianness() === 'LE';
 const utf8 = new TextDecoder('utf-8', { fatal: true });

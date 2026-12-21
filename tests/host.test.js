@@ -2,12 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { nativeDecoder, nativeFrame } from '../src/protocol.js';
-import { handle } from '../extension/browser.js';
 
 const extension = 'abcd'.repeat(8);
 const origin = `chrome-extension://${extension}/`;
@@ -25,8 +24,13 @@ function sandbox(t) {
     }
     rmSync(home, { recursive: true, force: true });
   });
-  function start(exe = process.execPath, args = ['src/host.js']) {
-    const child = spawn(exe, args, { env });
+  // Simulate installing just the skill in an unrelated CommonJS project.
+  const skill = join(home, 'test project', '.agents', 'skills', 'chrome-use');
+  writeFileSync(join(home, 'package.json'), '{"type":"commonjs"}');
+  cpSync('skills/chrome-use', skill, { recursive: true, verbatimSymlinks: true });
+  const scripts = join(skill, 'scripts');
+  function start(exe = process.execPath, args = [join(scripts, 'host.js')]) {
+    const child = spawn(exe, args, { env, cwd: home });
     children.add(child);
     child.exited = once(child, 'close').then(([code]) => {
       children.delete(child);
@@ -36,11 +40,11 @@ function sandbox(t) {
     child.stdout.on('data', nativeDecoder(frame => child.frames.push(frame)));
     return child;
   }
-  function run(...args) {
-    return spawnSync(process.execPath, args, { env, encoding: 'utf8', timeout: 3000 });
+  function register(id) {
+    return spawnSync(process.execPath, [join(scripts, 'register.js'), id], { env, cwd: home, timeout: 3000 });
   }
   async function cli(...args) {
-    const child = spawn(process.execPath, ['src/cli.js', ...args], { env, timeout: 4000 });
+    const child = spawn(process.execPath, [join(scripts, 'cli.js'), ...args], { env, cwd: home, timeout: 4000 });
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     let out = '';
@@ -58,7 +62,7 @@ function sandbox(t) {
     for await (const chunk of client) text += chunk;
     return JSON.parse(text);
   }
-  return { home, directory, socket, start, run, cli, call };
+  return { home, skill, directory, socket, start, register, cli, call };
 }
 
 async function waitFor(check) {
@@ -69,10 +73,16 @@ async function waitFor(check) {
   assert.fail(`Timed out: ${check}`);
 }
 
-test('registration pins origin and executable; real CLI and host route worker results out of order', async t => {
-  const { home, directory, socket, start, run, cli } = sandbox(t);
-  assert.equal(run('native/register.js', '*').status, 2);
-  assert.equal(run('native/register.js', extension).status, 0);
+test('standalone skill pins origin and executable; CLI and host route worker results out of order', async t => {
+  const { home, skill, directory, socket, start, register, cli } = sandbox(t);
+  const assets = join(skill, 'assets/extension');
+  const { background } = JSON.parse(readFileSync(join(assets, 'manifest.json'), 'utf8'));
+  for (const file of [background.service_worker, 'content/index.js', 'content/semantic.js']) {
+    assert.ok(lstatSync(join(assets, file)).isFile());
+  }
+  const { handle } = await import(join(assets, 'browser.js'));
+  assert.equal(register('*').status, 2);
+  assert.equal(register(extension).status, 0);
   const path = join(home, '.config/google-chrome/NativeMessagingHosts/com.yonder.chrome.json');
   const manifest = JSON.parse(readFileSync(path, 'utf8'));
   assert.deepEqual(manifest.allowed_origins, [origin]);
